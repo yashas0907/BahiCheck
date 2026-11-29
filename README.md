@@ -15,7 +15,7 @@ Theme: livelihoods & small business · State: Karnataka.
 ## Quick start (evaluators)
 
 ```bash
-git clone <this-repo-url> bahicheck
+git clone https://github.com/yashas0907/BahiCheck bahicheck
 cd bahicheck
 docker compose up
 ```
