@@ -1,0 +1,19 @@
+# BahiCheck — start everything with:  docker compose up
+# Then open http://localhost:8000
+# No .env file or API keys are required. Optional overrides: see .env.example
+services:
+  bahicheck:
+    build: .
+    image: bahicheck:latest
+    container_name: bahicheck
+    ports:
+      - "${BAHICHECK_PORT:-8000}:8000"
+    environment:
+      # Load clearly-labelled sample data the very first time the database is created.
+      SEED_DEMO_DATA: "${SEED_DEMO_DATA:-true}"
+    volumes:
+      - bahicheck-data:/data   # SQLite database survives container restarts / rebuilds
+    restart: unless-stopped
+
+volumes:
+  bahicheck-data:
