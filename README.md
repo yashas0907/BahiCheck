@@ -28,11 +28,15 @@ The app starts with **clearly-labelled sample data** (customers Ramesh, Suresh, 
 each entry tagged *Sample*). Use **"Start with an empty khata"** on the dashboard to wipe it and
 record your own. Your own entries are never marked as sample.
 
-> **Voice input needs Chrome or Edge** (desktop or Android) and microphone permission.
+> **Voice input — use Google Chrome (recommended)** and allow microphone access.
+> Voice relies on the browser's Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`),
+> which not every browser provides. BahiCheck checks for it at runtime: if it is present the mic
+> is enabled; if it is missing (for example in Firefox) the app says so and the text box keeps
+> working. Other browsers that expose the API, such as Edge or Safari, may work but have
+> **not been tested** with BahiCheck.
 > `http://localhost` counts as a secure origin, so the mic works there. If you open the app
 > from another device by LAN IP (plain `http://192.168…`), browsers block the microphone —
-> use the text box instead, or serve over HTTPS. Firefox and most iOS browsers do not
-> provide the Web Speech recognition API; BahiCheck says so and keeps the text input working.
+> use the text box instead, or serve over HTTPS.
 
 ---
 

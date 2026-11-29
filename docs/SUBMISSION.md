@@ -1,39 +1,64 @@
-# BahiCheck — submission notes (internal, for Yashas)
+# BahiCheck — demo & evaluation guide
 
-## 3-minute demo script (record in Chrome at http://localhost:8000, mic allowed)
+Scaler × Wispr Flow — *India Runs on Voice*, Round 2 (Build).
+Theme: livelihoods & small business · Karnataka.
+
+## Run it
+
+```bash
+docker compose up
+```
+
+Open **http://localhost:8000** in Google Chrome and allow microphone access.
+No `.env` file, API keys or paid services are needed. If the microphone is unavailable,
+every step below also works by typing the same sentence into the text box on the **Speak** screen.
+
+Before a demo, click **Reload sample data** on the dashboard so the numbers below match.
+(This replaces everything stored in the app with the labelled sample set.)
+
+## Core story (about 1 minute)
+
+| Step | Say or do | Expected result (with fresh sample data) |
+|---|---|---|
+| 1 | Tap the mic: **"Ramesh took 250 rupees worth of groceries on credit."** | Transcript shown; confirmation card: Ramesh · Udhaar / Credit · ₹250 · Not yet paid · balance ₹550 → ₹800 |
+| 2 | **Confirm & save** | "Saved. ₹250 udhaar added for Ramesh. Ramesh now owes ₹800." |
+| 3 | **"Ramesh paid 100 rupees in cash."** | Card: "Record ₹100 cash repayment from Ramesh?" (with a note explaining it was treated as a repayment because Ramesh owes money) |
+| 4 | **Confirm & save** | "Ramesh now owes ₹700." |
+| 5 | **"How much does Ramesh owe me?"** | "Ramesh owes you ₹700." — computed from saved entries |
+
+## Full 3-minute walkthrough
 
 | Time | Show |
 |---|---|
-| 0:00–0:20 | Problem: kirana udhaar lives in notebooks and memory. Open dashboard: ₹ outstanding, today's sales, cash vs UPI. Point out the *Sample* badges. |
-| 0:20–0:55 | Tap the mic. Say **"Ramesh took 250 rupees worth of groceries on credit."** Live transcript → confirmation card (Customer, Udhaar, ₹250, Not yet paid, balance ₹550 → ₹800). Tap **Confirm & save** → "Ramesh now owes ₹800" is spoken. |
-| 0:55–1:20 | Say **"Ramesh ge 250 rupees udhaar haaku"** to show Kannada/Hinglish words. Cancel it (nothing saved). |
-| 1:20–1:45 | Say **"Suresh paid 500 rupees"** → BahiCheck asks *cash or UPI?* and warns it exceeds what Suresh owes. Tap UPI → confirm. |
-| 1:45–2:15 | Ask **"Who still owes me money?"**, **"How much did I receive through UPI today?"** — answers from saved data, spoken aloud. |
-| 2:15–2:40 | Khata → Ramesh's ledger with running balance. History → cancel an entry: reversal appears, original kept (audit trail). |
-| 2:40–3:00 | `docker compose up`, no API keys, integer-paise ledger, 120 automated tests. Roadmap. |
+| 0:00–0:20 | The problem: udhaar lives in notebooks and memory. Dashboard: total outstanding, today's sales, cash vs UPI. Point out the *Sample* badges. |
+| 0:20–1:00 | Core story steps 1–2 above. |
+| 1:00–1:20 | **"Ramesh ge 250 rupees udhaar haaku"** — romanised Kannada/Hinglish bookkeeping words. Tap **Cancel**: nothing is saved. |
+| 1:20–1:45 | **"Suresh paid 500 rupees"** — BahiCheck asks *cash or UPI?* and warns that it exceeds what Suresh owes. Choose UPI, confirm. |
+| 1:45–2:15 | **"Who still owes me money?"** and **"How much did I receive through UPI today?"** — answers from saved data, read aloud. |
+| 2:15–2:40 | Khata → a customer's ledger with running balance. History → cancel an entry: a reversal is added and the original stays visible. |
+| 2:40–3:00 | One-command Docker start, no API keys, integer-paise ledger, automated tests. |
 
-Tip: before recording, click **Reload sample data** on the dashboard so numbers match the script.
+## Verification status
 
-## Pitch deck outline (≤10 MB PDF) — fill numbers only from sources you can cite
+| Area | How it was verified |
+|---|---|
+| Backend (ledger, parser, queries, API, persistence) | 103 automated tests (`cd backend && python -m pytest -q`) |
+| Frontend (speech states, voice → confirm → save, formatting) | 17 automated tests (`cd frontend && npm test`) using a simulated `SpeechRecognition` |
+| Real microphone input | Manually tested by the developer with a real microphone in a browser that provides the Web Speech API |
+| Docker | Fresh clone → `docker compose up` builds and serves the app; data persists across restarts |
+| Kannada (`kn-IN`) recognition | **Beta** — Kannada keywords are covered by text-based tests only; recognition quality with real Kannada speakers has not been measured |
+| Browsers other than Chrome | Not tested |
 
-1. **Problem** — udhaar tracked in notebooks/memory; time cost; disputes; missed repayments.
-2. **Solution** — speak → confirm → saved; ask questions by voice; screenshots of the confirmation card.
-3. **Target users & market** — independent kirana stores / small retailers, Karnataka first. *Use a cited estimate for the number of kirana stores in India (various industry reports give ~1.2–1.3 crore; verify and cite the source you use).* Do not present unverified numbers as fact.
-4. **How it works** — architecture diagram from README; deterministic parser; append-only ledger; integer paise.
-5. **External dependencies & risks**
-   - Browser Web Speech API (Chrome/Edge). Free to the user, but in Chrome audio goes to Google's speech service; availability/terms outside our control; not available in Firefox / most iOS browsers → text fallback.
-   - Kannada recognition quality untested with real speakers (beta).
-   - No paid AI APIs, no LLM; runtime cost ≈ hosting a small container + SQLite.
-   - Speech synthesis voices vary by device.
-6. **Trust & safety** — nothing saved without confirmation, asks instead of guessing, audited reversals, no audio stored.
-7. **Go-to-market** — pilot with 10–20 shops in one Bengaluru/Karnataka neighbourhood; onboarding via distributors / FMCG field reps; free core khata, paid add-ons (WhatsApp/SMS repayment reminders, multi-device sync, OCR of old notebook pages).
-8. **Roadmap** — offline/on-device ASR, more Indian languages after testing with native speakers, reminders, notebook OCR reconciliation, multi-user shops.
-9. **Team & ask.**
+## External dependencies and risks
 
-## Before you submit
+- **Speech recognition** is provided by the browser's Web Speech API. In Chrome, audio is processed by Google's speech service; BahiCheck's server only receives the resulting text. Availability and terms are outside the project's control. Where the API is missing, the app says so and the text box works the same way.
+- **Speech output** uses the browser's speech synthesis; available voices vary by device.
+- **No paid AI APIs or language models.** Transaction understanding is a deterministic, rule-based parser. Running cost is a small container and a SQLite file.
+- **No authentication.** This is a single-shop prototype; run it on a trusted machine or network.
 
-- [ ] Record mic test yourself in Chrome (voice was **not** tested with a real microphone by Claude — the built-in browser had mic blocked).
-- [ ] Try 3–4 Kannada phrases with `kn-IN`; adjust claims in README/deck to what you observe.
-- [ ] Create the public GitHub repo and push (`git remote add origin …; git push -u origin main`).
-- [ ] Fresh-clone test: `git clone … && cd … && docker compose up` → http://localhost:8000.
-- [ ] Upload video (≤3 min, public/unlisted) and deck PDF; submit the form once.
+## Known limitations
+
+- One entry per sentence; sentences such as "Ramesh and Suresh each took 100" are not split.
+- Hindi number words other than *dedh/dhai sau* and *hazaar* (e.g. "paanch sau") are not converted; BahiCheck asks for the amount instead of guessing.
+- A spoken longer name ("Ramesh Kumar") may be matched to an existing customer ("Ramesh"); the confirmation card shows this and it can be edited before saving.
+- Replies are spoken in English.
