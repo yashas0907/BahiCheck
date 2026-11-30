@@ -12,6 +12,10 @@ Theme: livelihoods & small business · State: Karnataka.
 
 ---
 
+## Live demo
+
+**https://bahicheck.onrender.com** (Render free tier). The first visit after a quiet period can take up to a minute while the service wakes up. The demo resets to the labelled sample data whenever it restarts, so entries are not kept permanently. Use Chrome and allow the microphone for voice; typing works everywhere.
+
 ## Quick start (evaluators)
 
 ```bash
