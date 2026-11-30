@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { AlertTriangle, CheckCircle2, Keyboard, Loader2, Mic, MicOff, PenLine, RotateCcw, Send, Square, Undo2, Volume2, VolumeX } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Keyboard, Loader2, Mic, MicOff, PenLine, RotateCcw, Send, Square, Undo2 } from "lucide-react";
 import { api, ApiError, type InterpretResult, type TransactionResult } from "../lib/api";
 import { formatINR, TYPE_LABEL } from "../lib/format";
-import { canSpeak, LANGUAGES, micPermissionState, speak, SPEECH_ERROR_MESSAGES, stopSpeaking, useSpeechRecognition } from "../lib/speech";
+import { LANGUAGES, micPermissionState, SPEECH_ERROR_MESSAGES, useSpeechRecognition } from "../lib/speech";
+import { useVoiceReplies } from "../lib/voiceReplies";
+import VoiceControls from "../components/VoiceControls";
 import ConfirmCard, { confirmQuestion, type SavedInfo } from "../components/ConfirmCard";
 import AnswerCard from "../components/AnswerCard";
 import { navigate } from "../lib/nav";
@@ -25,7 +27,18 @@ type Phase =
   | { kind: "failed"; message: string; text: string; source: "voice" | "text" };
 
 const LS_LANG = "bahicheck.lang";
-const LS_SPEAK = "bahicheck.speak";
+
+function balanceLine(s: SavedInfo): string | null {
+  const t = s.transaction;
+  if (!t.customer_name || s.balance === null) return null;
+  return s.balance > 0 ? `${t.customer_name} now owes ${formatINR(s.balance)}` : s.balance < 0 ? `${t.customer_name} has ${formatINR(-s.balance)} in advance` : `${t.customer_name}'s khata is clear`;
+}
+
+function actionLine(s: SavedInfo): string {
+  const t = s.transaction;
+  const amt = formatINR(t.amount_paise);
+  return t.type === "credit" ? `${amt} udhaar added for ${t.customer_name}` : t.type === "repayment" ? `${amt} ${t.method === "upi" ? "UPI" : "cash"} repayment from ${t.customer_name}` : `${amt} ${t.method === "upi" ? "UPI" : "cash"} sale recorded`;
+}
 
 function savedSentence(s: SavedInfo): string {
   const t = s.transaction;
@@ -44,7 +57,6 @@ function savedSentence(s: SavedInfo): string {
 
 export default function Assistant({ onSaved, notify, startTyping = false }: { onSaved: () => void; notify: (m: string) => void; startTyping?: boolean }) {
   const [lang, setLang] = useState(() => localStorage.getItem(LS_LANG) ?? "en-IN");
-  const [speakOn, setSpeakOn] = useState(() => canSpeak() && localStorage.getItem(LS_SPEAK) !== "off");
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [transcript, setTranscript] = useState("");
   const [typed, setTyped] = useState("");
@@ -55,7 +67,9 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
   const resultRef = useRef<HTMLDivElement>(null);
   const language = LANGUAGES.find((l) => l.code === lang) ?? LANGUAGES[0];
 
-  const say = useCallback((text: string) => speakOn && speak(text, "en-IN"), [speakOn]);
+  const voice = useVoiceReplies("en-IN");
+  const say = voice.say;
+  const stopSpeaking = voice.stop;
 
   const process = useCallback(
     async (text: string, source: "voice" | "text") => {
@@ -87,10 +101,12 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
   useEffect(() => {
     if (startTyping) inputRef.current?.focus();
   }, [startTyping]);
-  useEffect(() => () => stopSpeaking(), []);
   useEffect(() => {
-    if (phase.kind === "result" || phase.kind === "saved" || phase.kind === "manual")
-      resultRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    if (phase.kind === "result" || phase.kind === "saved" || phase.kind === "manual") {
+      const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      resultRef.current?.scrollIntoView?.({ behavior: reduce ? "auto" : "smooth", block: "start" });
+      resultRef.current?.focus({ preventScroll: true });
+    }
   }, [phase.kind]);
   useEffect(() => {
     if (speech.error === "permission-denied") setPermDenied(true);
@@ -160,10 +176,10 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
         <p className="page-sub">Say an entry or ask a question. Nothing is saved until you confirm.</p>
       </div>
 
-      <section className="card voice-stage" aria-label="Voice input">
+      <section className={`card voice-stage ${listening ? "is-listening" : ""}`} aria-label="Voice input">
         <div className="lang-row">
-          <label className="lang-pill" htmlFor="lang">
-            <Mic size={14} /> Listening in
+          <label className="lang-label" htmlFor="lang">
+            Language
           </label>
           <select id="lang" className="select" value={lang} onChange={(e) => (setLang(e.target.value), localStorage.setItem(LS_LANG, e.target.value))} disabled={listening}>
             {LANGUAGES.map((l) => (
@@ -173,21 +189,6 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
               </option>
             ))}
           </select>
-          {canSpeak() && (
-            <button
-              className="btn btn-quiet btn-sm"
-              aria-pressed={speakOn}
-              onClick={() => {
-                const v = !speakOn;
-                setSpeakOn(v);
-                localStorage.setItem(LS_SPEAK, v ? "on" : "off");
-                if (!v) stopSpeaking();
-              }}
-              title="Read replies aloud"
-            >
-              {speakOn ? <Volume2 size={16} /> : <VolumeX size={16} />} {speakOn ? "Voice replies on" : "Voice replies off"}
-            </button>
-          )}
         </div>
 
         <div className={`mic-wrap ${listening ? "listening" : ""}`}>
@@ -205,6 +206,11 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
             {processing ? <Loader2 size={46} className="spin" /> : listening ? <Square size={40} fill="currentColor" /> : speech.supported ? <Mic size={50} /> : <MicOff size={46} />}
           </button>
         </div>
+        {listening && (
+          <span className="live-chip" aria-hidden="true">
+            <span className="live-dot" /> Listening
+          </span>
+        )}
         <p className="mic-state" role="status" aria-live="polite">
           {micLabel}
         </p>
@@ -252,6 +258,7 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
             </div>
           </div>
         )}
+        <VoiceControls voice={voice} />
       </section>
 
       <form className="typebox" onSubmit={submitTyped} aria-label="Type instead">
@@ -274,7 +281,7 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
         </button>
       </form>
 
-      <div ref={resultRef} style={{ scrollMarginTop: 12 }} />
+      <div ref={resultRef} tabIndex={-1} className="result-region" aria-label="Result">
       {phase.kind === "processing" && (
         <div className="card card-pad" aria-busy="true" style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <Loader2 size={18} className="spin" /> Understanding “{phase.text}”…
@@ -298,22 +305,23 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
       {phase.kind === "manual" && <ConfirmCard result={null} source="manual" onSaved={handleSaved} onCancel={reset} />}
 
       {phase.kind === "saved" && (
-        <section className="card success" aria-live="polite">
-          <div className="success-icon" style={phase.undone ? { background: "var(--paper-2)", color: "var(--ink-2)" } : undefined}>
+        <section className={`card success ${phase.undone ? "is-undone" : ""}`} aria-live="polite">
+          <div className="success-icon">
             {phase.undone ? <Undo2 size={30} /> : <CheckCircle2 size={32} />}
           </div>
-          <h2 className="display" style={{ margin: "0 0 4px", fontSize: 24 }}>
-            {phase.undone ? "Entry cancelled" : phase.saved.duplicate ? "Already saved" : "Saved to khata"}
-          </h2>
-          <p style={{ margin: "0 auto 16px", color: "var(--ink-2)", maxWidth: 380 }}>
-            {phase.undone
-              ? "A reversal was recorded. The original entry stays in history, marked as cancelled."
-              : phase.saved.duplicate
-                ? "This entry was already recorded earlier, so it was not added twice."
-                : savedSentence(phase.saved)}
-          </p>
+          <h2 className="success-title">{phase.undone ? "Entry cancelled" : phase.saved.duplicate ? "Already saved" : "Saved to khata"}</h2>
+          {phase.undone ? (
+            <p className="success-sub">A reversal was recorded. The original entry stays in history, marked as cancelled.</p>
+          ) : phase.saved.duplicate ? (
+            <p className="success-sub">This entry was already recorded earlier, so it was not added twice.</p>
+          ) : (
+            <>
+              {balanceLine(phase.saved) && <p className="success-outcome num">{balanceLine(phase.saved)}</p>}
+              <p className="success-sub">{actionLine(phase.saved)}.</p>
+            </>
+          )}
           {!phase.undone && (
-            <p className="num" style={{ margin: "0 0 16px", fontSize: 13, color: "var(--muted)" }}>
+            <p className="success-meta num">
               Entry #{phase.saved.transaction.id} · {TYPE_LABEL[phase.saved.transaction.type]} · {formatINR(phase.saved.transaction.amount_paise)}
             </p>
           )}
@@ -338,6 +346,8 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
           )}
         </section>
       )}
+
+      </div>
 
       {phase.kind === "idle" && (
         <>

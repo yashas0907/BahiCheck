@@ -84,6 +84,10 @@ export function TxnRow({ t, onVoid, showBalance }: { t: Transaction; onVoid?: (t
     .filter(Boolean)
     .join(" · ");
   const sign = t.is_reversal ? "" : t.type === "credit" ? "+" : t.type === "repayment" ? "−" : "";
+  const title = showBalance && !t.is_reversal
+    ? t.type === "credit" ? "Udhaar given" : t.type === "repayment" ? `Repaid · ${METHOD_LABEL[t.method]}` : `Sale · ${METHOD_LABEL[t.method]}`
+    : txnTitle(t);
+  const ledgerSub = [t.is_reversal ? t.void_reason : t.description, formatWhen(t.occurred_at)].filter(Boolean).join(" · ");
   return (
     <div className={`row ${t.voided ? "is-voided" : ""}`}>
       <div className={`avatar avatar-${t.is_reversal ? "sale" : t.type}`} aria-hidden="true">
@@ -91,11 +95,11 @@ export function TxnRow({ t, onVoid, showBalance }: { t: Transaction; onVoid?: (t
       </div>
       <div className="row-main">
         <div className="row-title">
-          {txnTitle(t)}
+          {title}
           {t.voided && <span className="badge badge-void">Cancelled</span>}
           {t.is_sample && <SampleBadge />}
         </div>
-        <div className="row-sub">{sub}</div>
+        <div className="row-sub">{showBalance ? ledgerSub : sub}</div>
       </div>
       <div className="row-amt num">
         <span className={`amt-${t.type}`}>
@@ -105,7 +109,7 @@ export function TxnRow({ t, onVoid, showBalance }: { t: Transaction; onVoid?: (t
         {showBalance && t.running_balance_paise !== undefined && <small>Bal {formatINR(t.running_balance_paise)}</small>}
       </div>
       {onVoid && !t.voided && !t.is_reversal && (
-        <button className="btn btn-quiet btn-sm" onClick={() => onVoid(t)} aria-label={`Cancel entry ${txnTitle(t)} ${formatINR(t.amount_paise)}`}>
+        <button className="row-action" onClick={() => onVoid(t)} title="Cancel this entry" aria-label={`Cancel entry ${txnTitle(t)} ${formatINR(t.amount_paise)}`}>
           <Undo2 size={16} />
         </button>
       )}

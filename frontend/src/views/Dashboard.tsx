@@ -54,7 +54,7 @@ export default function Dashboard({ version, onChanged, notify }: { version: num
           <span>
             <Database size={15} style={{ verticalAlign: "-2px" }} /> Showing <b>sample data</b> (marked <SampleBadge />) so you can explore. Your own entries are never marked sample.
           </span>
-          <button className="btn btn-ghost btn-sm" onClick={() => setConfirmMode("empty")}>
+          <button className="linkbtn" onClick={() => setConfirmMode("empty")}>
             Start with an empty khata
           </button>
         </div>
@@ -116,7 +116,7 @@ export default function Dashboard({ version, onChanged, notify }: { version: num
           </div>
         </section>
 
-        <section className="section">
+        <section className="section section-owes">
           <div className="section-head">
             <h2 className="section-title">Who owes you</h2>
             <button className="linkbtn" onClick={() => navigate("khata")}>

@@ -149,44 +149,39 @@ export default function ConfirmCard({ result, source, onSaved, onCancel }: Props
             : "Was it paid by cash or UPI?";
 
   return (
-    <section className="card confirm" aria-labelledby="confirm-title">
-      <div className="confirm-head">
-        <h2 id="confirm-title">{result ? "Please confirm" : "Manual entry"}</h2>
-        {!editing && (
-          <button className="btn btn-quiet btn-sm" onClick={() => setEditing(true)}>
-            <Pencil size={15} /> Edit
-          </button>
-        )}
-      </div>
+    <section className={`card confirm confirm-${f.type ?? "open"}`} aria-labelledby="confirm-title">
       <div className="confirm-body">
+        <h2 id="confirm-title" className={result ? "sr-only" : "confirm-title"}>
+          {result ? "Confirm this entry" : "New entry"}
+        </h2>
         {!editing && (
-          <dl className="kv">
-            <div className="kv-full kv-amount">
-              <dt>Amount</dt>
-              <dd className="num">{amountPaise ? formatINR(amountPaise) : <span className="missing">Needed</span>}</dd>
+          <div className="confirm-summary">
+            <div className="confirm-tags">
+              {f.type ? (
+                <span className={`badge badge-${f.type} badge-lg`}>{f.type === "credit" ? "Udhaar \u00b7 credit" : TYPE_LABEL[f.type]}</span>
+              ) : (
+                <span className="badge badge-need">Type needed</span>
+              )}
+              <span className={`confirm-status ${needsMethod && missing.includes("method") ? "missing" : ""}`}>
+                {needsMethod && missing.includes("method") ? "Cash or UPI?" : status}
+              </span>
             </div>
-            <div>
-              <dt>Customer</dt>
-              <dd>
-                {f.customer || (needsCustomer ? <span className="missing">Needed</span> : <span style={{ color: "var(--muted)" }}>Walk-in</span>)}{" "}
-                {preview?.is_new_customer && <span className="badge badge-new">New</span>}
-              </dd>
+            <div className="confirm-amount num" aria-label="Amount">
+              {amountPaise ? formatINR(amountPaise) : <span className="missing">Amount needed</span>}
             </div>
-            <div>
-              <dt>Transaction</dt>
-              <dd>{f.type ? (f.type === "credit" ? "Udhaar / Credit" : TYPE_LABEL[f.type]) : <span className="missing">Needed</span>}</dd>
+            <div className="confirm-who">
+              <span className="confirm-who-label">{f.type === "repayment" ? "From" : f.type === "sale" ? "Customer" : "For"}</span>
+              {f.customer ? (
+                <b>{f.customer}</b>
+              ) : needsCustomer ? (
+                <span className="missing">Customer needed</span>
+              ) : (
+                <span className="confirm-walkin">Walk-in customer</span>
+              )}
+              {preview?.is_new_customer && <span className="badge badge-new">New customer</span>}
             </div>
-            <div>
-              <dt>Payment status</dt>
-              <dd>{needsMethod && missing.includes("method") ? <span className="missing">Cash or UPI?</span> : status}</dd>
-            </div>
-            {f.description && (
-              <div>
-                <dt>Items</dt>
-                <dd>{f.description}</dd>
-              </div>
-            )}
-          </dl>
+            {f.description && <div className="confirm-items">Items: {f.description}</div>}
+          </div>
         )}
 
         {editing && (
@@ -229,6 +224,17 @@ export default function ConfirmCard({ result, source, onSaved, onCancel }: Props
               <label htmlFor="desc">Items / note (optional)</label>
               <input id="desc" className="input" value={f.description} onChange={(e) => set({ description: e.target.value })} placeholder="e.g. rice, oil" maxLength={120} />
             </div>
+          </div>
+        )}
+
+        {!editing && preview && f.customer && f.type !== "sale" && preview.current_balance_paise !== null && (
+          <div className="balance-shift num" aria-label={`${f.customer}'s balance changes from ${formatINR(preview.current_balance_paise)} to ${formatINR(preview.new_balance_paise)}`}>
+            <span className="bs-label">{f.customer}'s balance</span>
+            <span className="bs-values">
+              <span className="bs-from">{formatINR(preview.current_balance_paise)}</span>
+              <span className="bs-arrow" aria-hidden="true">→</span>
+              <b className={(preview.new_balance_paise ?? 0) > (preview.current_balance_paise ?? 0) ? "bs-up" : "bs-down"}>{formatINR(preview.new_balance_paise)}</b>
+            </span>
           </div>
         )}
 
@@ -300,17 +306,6 @@ export default function ConfirmCard({ result, source, onSaved, onCancel }: Props
           </div>
         )}
 
-        {preview && f.customer && f.type !== "sale" && preview.current_balance_paise !== null && (
-          <div className="balance-shift num">
-            <span>{f.customer}'s balance</span>
-            <b>{formatINR(preview.current_balance_paise)}</b>
-            <span aria-hidden="true">→</span>
-            <b style={{ color: (preview.new_balance_paise ?? 0) > (preview.current_balance_paise ?? 0) ? "var(--saffron-700)" : "var(--green-700)" }}>
-              {formatINR(preview.new_balance_paise)}
-            </b>
-          </div>
-        )}
-
         <p className="ask" aria-live="polite">
           {question}
         </p>
@@ -326,17 +321,17 @@ export default function ConfirmCard({ result, source, onSaved, onCancel }: Props
             {saving ? <Loader2 size={18} className="spin" /> : <Check size={18} />}
             {saving ? "Saving…" : "Confirm & save"}
           </button>
-          <div className="actions-row">
+          <div className="actions-row actions-quiet">
             {editing ? (
-              <button className="btn btn-ghost" onClick={() => setEditing(false)} disabled={saving}>
-                Done editing
+              <button className="btn btn-quiet" onClick={() => setEditing(false)} disabled={saving}>
+                <Check size={16} /> Done editing
               </button>
             ) : (
-              <button className="btn btn-ghost" onClick={() => setEditing(true)} disabled={saving}>
+              <button className="btn btn-quiet" onClick={() => setEditing(true)} disabled={saving}>
                 <Pencil size={16} /> Edit
               </button>
             )}
-            <button className="btn btn-ghost" onClick={onCancel} disabled={saving}>
+            <button className="btn btn-quiet" onClick={onCancel} disabled={saving}>
               <X size={16} /> Cancel
             </button>
           </div>

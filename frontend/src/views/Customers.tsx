@@ -139,7 +139,7 @@ function Ledger({ id, version }: { id: number; version: number }) {
                 </div>
               </div>
             )}
-            <button className="btn btn-primary" onClick={() => navigate("speak")}>
+            <button className="btn btn-speak" onClick={() => navigate("speak")}>
               <Mic size={18} /> Speak an entry
             </button>
           </div>

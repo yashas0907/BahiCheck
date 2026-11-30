@@ -57,7 +57,7 @@ export default function App() {
             <n.icon size={19} /> {n.label}
           </button>
         ))}
-        <button className="btn btn-primary sidecta" onClick={() => navigate("speak")}>
+        <button className="btn btn-speak sidecta" onClick={() => navigate("speak")}>
           <Mic size={18} /> Speak an entry
         </button>
         <div className="side-foot">

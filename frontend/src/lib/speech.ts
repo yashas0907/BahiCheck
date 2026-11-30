@@ -204,29 +204,3 @@ export async function micPermissionState(): Promise<PermissionState | "unknown">
     return "unknown";
   }
 }
-
-// ------------------------------------------------------------ speech output --
-
-export function canSpeak(): boolean {
-  return typeof window !== "undefined" && "speechSynthesis" in window;
-}
-
-export function speak(text: string, lang = "en-IN"): void {
-  if (!canSpeak()) return;
-  try {
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text.replace(/−?₹([\d,]+(?:\.\d+)?)/g, "$1 rupees"));
-    u.lang = lang;
-    u.rate = 1;
-    const voices = window.speechSynthesis.getVoices();
-    const v = voices.find((x) => x.lang === lang) ?? voices.find((x) => x.lang.startsWith("en"));
-    if (v) u.voice = v;
-    window.speechSynthesis.speak(u);
-  } catch {
-    /* speech output is optional */
-  }
-}
-
-export function stopSpeaking(): void {
-  if (canSpeak()) window.speechSynthesis.cancel();
-}

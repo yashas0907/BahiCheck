@@ -28,13 +28,11 @@ export default function AnswerCard({ result, onAsk }: { result: AnswerResult | N
   return (
     <section className="card" aria-live="polite" aria-labelledby="answer-text">
       <div className="card-pad" style={{ display: "grid", gap: 8 }}>
-        <div className="transcript-label">
-          <span>
-            <MessageSquareText size={13} style={{ verticalAlign: "-2px" }} /> Answer from your khata
-          </span>
-        </div>
         <p className="answer-text" id="answer-text">
           {result.text}
+        </p>
+        <p className="answer-source">
+          <MessageSquareText size={13} aria-hidden="true" /> Worked out from your saved entries
         </p>
         {result.customer && (
           <button className="btn btn-ghost btn-sm" style={{ justifySelf: "start" }} onClick={() => navigate("khata", result.customer!.id)}>
