@@ -1,0 +1,20 @@
+# Render Blueprint — one-click deploy of BahiCheck as a single Docker web service.
+# No API keys or secrets are needed. Render supplies $PORT, which the Dockerfile's
+# start command already uses.
+#
+# Free plan note: the free instance has no persistent disk and sleeps when idle,
+# so the SQLite database resets to the labelled sample data whenever the service
+# restarts or wakes up. Local `docker compose up` keeps its persistent volume.
+services:
+  - type: web
+    name: bahicheck
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: SEED_DEMO_DATA
+        value: "true"
