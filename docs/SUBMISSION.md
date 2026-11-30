@@ -43,7 +43,7 @@ Before a demo, click **Reload sample data** on the dashboard so the numbers belo
 | Area | How it was verified |
 |---|---|
 | Backend (ledger, parser, queries, API, persistence) | 103 automated tests (`cd backend && python -m pytest -q`) |
-| Frontend (speech states, voice → confirm → save, formatting) | 17 automated tests (`cd frontend && npm test`) using a simulated `SpeechRecognition` |
+| Frontend (speech states, voice → confirm → save, spoken-reply speed, formatting) | 28 automated tests (`cd frontend && npm test`) using simulated speech recognition and synthesis |
 | Real microphone input | Manually tested by the developer with a real microphone in a browser that provides the Web Speech API |
 | Docker | Fresh clone → `docker compose up` builds and serves the app; data persists across restarts |
 | Kannada (`kn-IN`) recognition | **Beta** — Kannada keywords are covered by text-based tests only; recognition quality with real Kannada speakers has not been measured |
