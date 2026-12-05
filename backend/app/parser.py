@@ -61,10 +61,32 @@ NUMBER_WORDS = {
     "eppattu": 70, "embattu": 80, "tombattu": 90,
     "innooru": 200, "munnooru": 300, "naanooru": 400, "nanooru": 400, "ainooru": 500,
     "aidunooru": 500, "aarnooru": 600, "elnooru": 700, "entunooru": 800, "ombainooru": 900,
+    "aarunooru": 600, "elunooru": 700, "elnoora": 700, "entnooru": 800, "entnoora": 800,
+    "eradsaavira": 2000, "moorsaavira": 3000, "naalsaavira": 4000, "aidsaavira": 5000,
+    # ...and their joining forms, said before a smaller number ("innoora aivattu" = 250)
+    "innoora": 200, "munnoora": 300, "naanoora": 400, "ainoora": 500, "aarunoora": 600,
+    "elunoora": 700, "entunoora": 800, "ombainoora": 900,
+    # 11-19
+    "hannondu": 11, "hanneradu": 12, "hadimooru": 13, "hadinaalku": 14, "hadinaidu": 15,
+    "hadinaaru": 16, "hadinelu": 17, "hadinentu": 18, "hattombattu": 19,
+    # "one and a half" / "two and a half", said before nooru / saavira
+    "onduvare": Decimal("1.5"), "ondoovare": Decimal("1.5"), "eraduvare": Decimal("2.5"),
     # Kannada script
     "ಒಂದು": 1, "ಎರಡು": 2, "ಮೂರು": 3, "ನಾಲ್ಕು": 4, "ಐದು": 5, "ಹತ್ತು": 10, "ಇಪ್ಪತ್ತು": 20,
     "ಐವತ್ತು": 50, "ಇನ್ನೂರು": 200, "ಮುನ್ನೂರು": 300, "ಐನೂರು": 500,
 }
+# Kannada 21-99 as one word: ippattaidu (25), aivattondu (51), tombattombattu (99)
+_KN_TENS = {"ippatt": 20, "moovatt": 30, "nalavatt": 40, "aivatt": 50, "aravatt": 60, "eppatt": 70,
+            "embatt": 80, "tombatt": 90}
+_KN_UNITS = {"ondu": 1, "eradu": 2, "mooru": 3, "naalku": 4, "aidu": 5, "aaru": 6, "elu": 7, "entu": 8,
+             "ombattu": 9}
+for _t, _tv in _KN_TENS.items():
+    for _u, _uv in _KN_UNITS.items():
+        NUMBER_WORDS.setdefault(_t + _u, _tv + _uv)
+    NUMBER_WORDS.setdefault(_t, _tv)  # "moovatt aidu": the tens said apart from the units
+# Parts of Kannada number words. An unknown word containing one (a form we have not listed)
+# may be part of the amount: then the amount is asked for, never guessed from the rest.
+_KN_NUMBER_PARTS = ("ನೂರ", "ನೂರು", "ಸಾವಿರ", "ವತ್ತ", "nooru", "noora", "saavir", "vattu")
 # Words that are numbers only next to another number: "do sau" = 200, but "de do" = "give".
 CONTEXT_NUMBER_WORDS = {"do": 2}
 # "saadhe teen sau" = 350: adds a half to the number that follows
@@ -76,7 +98,7 @@ UNCERTAIN_AMOUNT_WORDS = {
 }
 NEGATIVE_WORDS = {"minus", "negative", "maainas"}
 SCALES = {
-    "hundred": 100, "sau": 100, "nooru": 100, "ನೂರು": 100,
+    "hundred": 100, "sau": 100, "nooru": 100, "noora": 100, "ನೂರು": 100, "ನೂರ": 100,
     "thousand": 1000, "hazaar": 1000, "hazar": 1000, "hajar": 1000, "saavira": 1000,
     "saavirada": 1000, "ಸಾವಿರ": 1000, "ಸಾವಿರದ": 1000,
     "lakh": 100000, "lakhs": 100000, "lac": 100000, "lacs": 100000,
@@ -627,13 +649,16 @@ def parse_transaction(text: str, known_customers: list[str]) -> ParsedDraft:
     lows = [t.low for t in tokens]
     lowset = set(lows)
     known_parts = {p for n in known_customers for p in n.casefold().split()}
+    known_keys = {phonetic_key(p) for p in known_parts}
 
     # ----- amount
     spans = find_numbers(tokens)
     skip: set[int] = set()
     marked, plain = [], []
     negative = any(re.fullmatch(r"[-−]\d+(\.\d+)?", w) for w in lows)
-    unsure_part = False
+    unsure_part = spans and any(
+        any(part in t.raw for part in _KN_NUMBER_PARTS) and t.low not in NUMBER_WORDS
+        and t.low not in SCALES and not is_keyword(t.low) for t in tokens)
     phone = False
     for s in spans:
         skip.update(range(s.start, s.end))
@@ -651,7 +676,8 @@ def parse_transaction(text: str, known_customers: list[str]) -> ParsedDraft:
         # "chhabbis sau": a scale word after a word we don't know may be part of a bigger
         # number we failed to understand. Never record the smaller number we did catch.
         if s.bare_scale and before and not is_keyword(before) and before not in known_parts \
-                and not any(f.casefold() in known_parts for f in _name_forms(tokens[s.start - 1].raw)):
+                and not any(f.casefold() in known_parts or phonetic_key(f) in known_keys
+                            for f in _name_forms(tokens[s.start - 1].raw)):
             unsure_part = True
             continue
         (marked if (after in CURRENCY or before in CURRENCY) else plain).append(s)

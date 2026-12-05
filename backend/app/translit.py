@@ -63,6 +63,7 @@ def phonetic_key(name: str) -> str:
     for a, b in (("ph", "p"), ("f", "p"), ("x", "ks"), ("z", "j"), ("q", "k"), ("w", "v")):
         s = s.replace(a, b)
     s = re.sub(r"([bcdgjklmnprstvy])h", r"\1", s)
+    s = re.sub(r"m(?=[bp])", "n", s)  # ಎಂಬತ್ತು is written "enbattu" but said "embattu"; ಶಂಭು / Shambhu
     for a, b in (("aa", "a"), ("ee", "i"), ("ii", "i"), ("oo", "u"), ("uu", "u")):
         s = s.replace(a, b)
     s = re.sub(r"(.)\1+", r"\1", s)
