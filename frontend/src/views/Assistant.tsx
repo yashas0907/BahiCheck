@@ -62,7 +62,12 @@ function cardPrompt(r: TransactionResult): string {
   if (r.status !== "ready") return r.question;
   const d = r.draft;
   if (d.possible_duplicate) return REPEAT_LINE;
-  return confirmQuestion({ type: d.type, method: d.method, amount_paise: d.amount_paise, customer: d.customer_name ?? "" });
+  // Things a listener must hear before saying "yes": a new name (maybe misheard) and the date.
+  let before = "";
+  if (d.is_new_customer && d.customer_name) before += `${d.customer_name} is a new customer. `;
+  if (d.occurred_at && new Date(d.occurred_at).toDateString() !== new Date().toDateString()) before += "Dated yesterday. ";
+  else if (r.notes.some((n) => n.includes("dated today"))) before += "This will be dated today. ";
+  return before + confirmQuestion({ type: d.type, method: d.method, amount_paise: d.amount_paise, customer: d.customer_name ?? "" });
 }
 
 export default function Assistant({ onSaved, notify, startTyping = false }: { onSaved: () => void; notify: (m: string) => void; startTyping?: boolean }) {

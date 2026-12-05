@@ -95,7 +95,9 @@ def similar_customers(conn: sqlite3.Connection, name: str, limit: int = 3) -> li
     # The same name written in the other script (ರಮೇಶ್ / Ramesh)
     pk = phonetic_key(name)
     for c in customers:
-        if len(out) < limit and c not in out and not same_script(c["name"], name)                 and len(pk) >= 3 and phonetic_key(c["name"]) == pk:
+        other_script = not same_script(c["name"], name)
+        if len(out) < limit and c not in out and other_script and len(pk) >= 3 \
+                and phonetic_key(c["name"]) == pk:
             out.append(c)
     return out
 

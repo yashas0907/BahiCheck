@@ -16,7 +16,8 @@ import unicodedata
 from dataclasses import dataclass, field
 from decimal import Decimal
 
-from .translit import phonetic_key, same_script
+from .money import MAX_AMOUNT_PAISE
+from .translit import has_kannada, phonetic_key, same_script
 
 _DIGITS = str.maketrans("೦೧೨೩೪೫೬೭೮೯"
                         "०१२३४५६७८९",
@@ -35,6 +36,8 @@ QUANTITY_UNITS = {
     "litre", "litres", "liter", "liters", "ltr", "l", "ml", "packet", "packets", "pack", "packs",
     "dozen", "pcs", "pieces", "piece", "bottle", "bottles", "box", "boxes", "bag", "bags",
     "items", "item", "loaves", "eggs", "kilo", "kejis", "kg.",
+    # "2 days ago" is not ₹2
+    "day", "days", "din", "dino", "dina", "dinagalu", "week", "weeks", "month", "months",
 }
 NUMBER_WORDS = {
     "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
@@ -84,7 +87,8 @@ REPAYMENT_WORDS = {
     "repayment", "repaid", "repay", "repays", "returned", "settled", "cleared", "jama", "jamaa",
     "wapas", "vapas", "vaapas", "waapas", "chukaya", "chukaye", "lautaya", "lautaye",
     "kotta", "kottaru", "kottidaru", "kottidane", "kottidale", "kottiddare", "teerisida",
-    "teerisidaru", "tirisida", "kottiddane", "kottiddale", "kottidru", "ವಾಪಸ್", "ಕೊಟ್ಟ",
+    "teerisidaru", "tirisida", "kottiddane", "kottiddale", "kottidru", "kotru", "kottru",
+    "ವಾಪಸ್", "ಕೊಟ್ಟ",
     "ಕೊಟ್ಟರು", "ಕೊಟ್ಟಿದ್ದಾರೆ",
     "ಕೊಟ್ಟಿದ್ದಾನೆ", "ಜಮಾ",
     "ತೀರಿಸಿದ", "वापस",
@@ -94,7 +98,8 @@ REPAYMENT_PHRASES = ("paid back", "pay back", "gave back", "given back", "receiv
 CREDIT_WORDS = {
     "credit", "udhaar", "udhar", "udhaari", "udhari", "udaar", "udar", "udari", "udri", "udhri",
     "khata", "khaata", "khaate", "baaki", "baki", "bakki", "saala", "loan", "borrowed",
-    "likh", "likho", "likhdo", "haaku", "haaki", "haakbidi", "bari", "bariri",
+    "likh", "likho", "likhdo", "haaku", "haaki", "haakbidi", "haakbidu", "haakri", "bari", "bariri",
+    "barkolli", "barkoli", "barko",
     "ಉದ್ರಿ", "ಸಾಲ", "ಬಾಕಿ",
     "ಖಾತೆ", "उधार", "बाकी",
 }
@@ -124,12 +129,31 @@ RECIPIENT_MARKERS = {"ko", "ge", "ಗೆ"}
 NEGATION_WORDS = {"not", "never", "didn't", "didnt", "doesn't", "doesnt", "hasn't", "hasnt",
                   "haven't", "havent", "don't", "dont", "won't", "wont", "nahi", "nahin", "nai",
                   "illa", "illla", "ಇಲ್ಲ", "नहीं", "नही"}
-UPI_WORDS = {"upi", "gpay", "googlepay", "phonepe", "paytm", "bhim", "online", "qr", "scan", "scanner",
+UPI_WORDS = {"upi", "gpay", "googlepay", "phonepe", "phonepay", "paytm", "bhim", "online", "qr", "scan", "scanner",
              "ಯುಪಿಐ", "यूपीआई"}
-UPI_PHRASES = ("google pay", "phone pe", "g pay", "u p i")
+UPI_PHRASES = ("google pay", "phone pe", "phone pay", "g pay", "u p i")
 CASH_WORDS = {"cash", "nagad", "naqad", "nakad", "nagadu", "nagdu", "ನಗದು",
               "नकद", "कैश", "ಕ್ಯಾಶ್"}
 YESTERDAY_WORDS = {"yesterday", "ninne", "ನಿನ್ನೆ"}
+# Money that has not changed hands yet: a promise is never an entry.
+FUTURE_WORDS = {"will", "shall", "tomorrow", "naale", "nale", "ನಾಳೆ", "later", "promised", "promise",
+                "dega", "degi", "denge", "dedega", "kodtini", "kodthini", "kodtane", "kodthane",
+                "kodtare", "kodthare", "kodtale", "kodbeku", "kodbekagide", "ಕೊಡ್ತಾನೆ", "ಕೊಡ್ತಾರೆ",
+                "ಕೊಡ್ತೀನಿ", "ಕೊಡಬೇಕು"}
+FUTURE_PHRASES = ("has to", "have to", "needs to", "need to", "going to", "dena hai", "dene hai",
+                  "dena padega", "baad mein", "next week", "next month")
+# "took 300 on credit, will pay tomorrow": something did happen, so it is not only a promise
+PAST_ACTION_WORDS = (REPAYMENT_WORDS | {"took", "taken", "paid", "gave", "given", "bought", "sold",
+                                        "received", "got", "sent", "transferred", "liya", "liye",
+                                        "diya", "diye", "tagondru", "tagondu", "kotta", "kottu"}
+                     ) - {"repay", "repays"}
+# Dates BahiCheck cannot set from speech (it dates entries today or yesterday only)
+OTHER_DATE_WORDS = {"parso", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
+                    "sunday", "ago", "pehle", "pahle", "munche", "hinde", "monne", "ಮೊನ್ನೆ"}
+OTHER_DATE_PHRASES = ("day before yesterday", "last week", "last month", "this week", "this month",
+                      "kal se pehle")
+# 10 or more digits in one word is a phone number, not an amount
+PHONE_RE = re.compile(r"\+?\d{10,13}")
 
 ITEMS = {
     "groceries", "grocery", "rice", "akki", "chawal", "sugar", "sakkare", "cheeni", "chini", "milk",
@@ -152,16 +176,20 @@ FILLERS = {
     "mattu", "nu", "anta", "illi", "agide", "aaytu", "maadi", "maadu", "beku", "bidi",
     "account", "amount", "money", "total", "only", "back", "worth", "rs", "okay", "ok",
     "repayment", "upi", "cash", "via", "mode", "received", "take", "wala", "waala", "naan",
-    "naanu", "nanna", "avanu", "avalu", "yes", "no", "hello", "hi", "um", "uh", "hmm",
+    "naanu", "nanna", "avanu", "avalu", "yes", "no", "hello", "hi", "um", "uh", "hmm", "ಗೆ",
 }
 # words that sit right after a customer's name and point at it
 NAME_FOLLOWERS = {"took", "taken", "paid", "pays", "has", "had", "gave", "returned", "bought",
                   "repaid", "settled", "owes", "ge", "ko", "ne", "ka", "ki", "ke", "se", "kotta",
                   "kottaru", "kottidaru", "kottidane", "kottidale", "tagondru", "tagondu", "liya",
-                  "diya", "sent", "transferred", "cleared", "purchased", "will", "is", "wants"}
+                  "diya", "sent", "transferred", "cleared", "purchased", "will", "is", "wants", "ಗೆ"}
 NAME_PRECEDERS = {"from", "to", "for", "by", "customer"}
-KN_SUFFIXES = ("ಅವರಿಗೆ", "ರಿಂದ", "ಗೆ")  # avarige, -rinda, -ge
+KN_SUFFIXES = ("ಅವರಿಗೆ", "ಅವರಿಂದ", "ರಿಂದ", "ಗೆ")  # avarige, avarinda, -rinda, -ge
+# "Ramesha" + n + ige: ರಮೇಶನಿಗೆ / ರಮೇಶಂಗೆ / ರಮೇಶನಿಂದ. Only after a bare consonant (no vowel
+# sign), so ಶ್ರೀನಿಗೆ (to Srini) stays ಶ್ರೀನಿ.
+KN_LINK_SUFFIXES = ("ನಿಗೆ", "ಂಗೆ", "ನಿಂದ", "ನಿಗ")
 LATIN_SUFFIXES = ("'s", "ge", "ko", "ne")
+LATIN_LOOSE_SUFFIXES = ("anige", "aninda", "ninda", "nige", "ani", "inda")
 
 QUERY_STARTERS = (
     "how", "who", "whom", "what", "which", "show", "list", "tell", "give me", "display", "kitna",
@@ -176,7 +204,69 @@ QUERY_STARTERS = (
 INTERROGATIVES = {"who", "whom", "yaar", "yaaru", "yaru", "kaun", "kis", "kisne", "eshtu", "yestu",
                   "kitna", "kitne", "ಯಾರು", "ಯಾರ್", "ಎಷ್ಟು", "कौन", "कितना"}
 QUERY_WORDS = set(QUERY_STARTERS) | INTERROGATIVES | {"balance", "owe", "outstanding", "pending", "due", "summary",
-                                     "report", "history", "statement", "transactions", "entries"}
+                                     "report", "history", "statement", "transactions", "entries",
+                                     "total", "kul", "overall", "ottu"}
+# "today's sales", "aaj ki bikri": a period with no amount and no action is a question
+PERIOD_WORDS = {"today", "today's", "todays", "aaj", "ivattu", "indu", "yesterday", "yesterday's",
+                "ninne", "week", "week's", "month", "month's", "hafte", "mahine", "vaara", "tingalu"}
+
+
+# ------------------------------------------------- Kannada-script words --
+# In Kannada mode Chrome writes every word in Kannada script, including English loanwords
+# ("ಕ್ರೆಡಿಟ್") and words we know in romanised form ("ಹಾಕು" = haaku, "ಉದಾರ್" = udhaar).
+# normalise() rewrites such words to the romanised form the lexicon knows. Names are left as
+# they are (they never sound like a lexicon word), so ರಮೇಶ್ is still matched as a name.
+KN_LOANWORDS = {
+    "ಕ್ರೆಡಿಟ್": "credit", "ಕ್ರೆಡಿಟ": "credit", "ರಿಪೇಮೆಂಟ್": "repayment", "ಸೇಲ್": "sale",
+    "ಸೇಲ್ಸ್": "sales", "ಪೇಮೆಂಟ್": "payment", "ಪೇಡ್": "paid", "ಪೇಯ್ಡ್": "paid", "ಪೇ": "pay",
+    "ಲೋನ್": "loan", "ಯೆಸ್": "yes", "ಎಸ್": "yes", "ಓಕೆ": "ok", "ಒಕೆ": "ok", "ಓಕೇ": "ok",
+    "ಹೂಂ": "yes", "ಹೂ": "yes", "ಹಾಂ": "haan", "ಹಾ": "haan", "ನೋ": "no", "ಕ್ಯಾನ್ಸಲ್": "cancel",
+    "ಕನ್ಫರ್ಮ್": "confirm", "ಕನ್ಫರ್ಮ": "confirm", "ಸೇವ್": "save", "ಡನ್": "done",
+    "ಕರೆಕ್ಟ್": "correct", "ಅನ್ಡು": "undo", "ಅನ್ಡೂ": "undo", "ಅಂಡು": "undo", "ಅಂಡೂ": "undo",
+    "ಲಾಸ್ಟ್": "last", "ಎಂಟ್ರಿ": "entry", "ಡಿಲೀಟ್": "delete", "ಗೂಗಲ್": "google",
+    "ಫೋನ್": "phone", "ಫೋನ್ಪೇ": "phonepe", "ಜಿಪೇ": "gpay", "ಪೇಟಿಎಂ": "paytm",
+    "ಆನ್ಲೈನ್": "online", "ಕ್ಯಾಶ್": "cash", "ಕ್ಯಾಷ್": "cash", "ಯುಪಿಐ": "upi",
+    "ರುಪೀಸ್": "rupees", "ಹಂಡ್ರೆಡ್": "hundred", "ಥೌಸಂಡ್": "thousand", "ಬ್ಯಾಲೆನ್ಸ್": "balance",
+    "ಟುಡೇ": "today", "ಒಟ್ಟು": "total", "ಒಟ್ಟಿಗೆ": "total",
+}
+# Romanised answer words that conversation.py knows ("haudu", "beda")
+_KN_REPLY_WORDS = {"haudu", "howdu", "sari", "aaytu", "beda", "illa", "haan"}
+
+
+def _build_kn_alias() -> dict[str, str]:
+    groups = [CREDIT_WORDS, REPAYMENT_WORDS, SALE_WORDS, CASH_WORDS, UPI_WORDS, CURRENCY,
+              TOOK_WORDS, GIVE_VERBS, PAID_WORDS, YESTERDAY_WORDS, NEGATION_WORDS, ITEMS,
+              HONORIFICS, SHOP_SUBJECTS, INTERROGATIVES, set(NUMBER_WORDS), set(SCALES),
+              _KN_REPLY_WORDS, set(QUERY_STARTERS), {w for w in FILLERS if len(w) > 3}]
+    alias: dict[str, str] = {}
+    clash: set[str] = set()
+    for g in groups:
+        for w in g:
+            if not (w.isascii() and w.isalpha()):
+                continue
+            key = phonetic_key(w)
+            if len(key) < 3:
+                continue
+            prev = alias.setdefault(key, w)
+            if prev != w and not any(prev in g2 and w in g2 for g2 in groups):
+                clash.add(key)  # two meanings share one sound: don't guess
+    for key in clash:
+        del alias[key]
+    return alias
+
+
+KN_ALIAS = _build_kn_alias()
+_KN_DIRECT = {"ಹೌದು", "ಸರಿ", "ಆಯ್ತು", "ಬೇಡ", "ಇಲ್ಲ"}  # already known to conversation.py
+_KN_RUN = re.compile(r"[ಀ-೿]+")
+
+
+def _kn_word(word: str) -> str:
+    """ಹಾಕು -> haaku, ಕ್ರೆಡಿಟ್ -> credit; anything else (a name) is unchanged."""
+    if word in KN_LOANWORDS:
+        return KN_LOANWORDS[word]
+    if word in _KN_DIRECT or is_keyword(word):
+        return word
+    return KN_ALIAS.get(phonetic_key(word), word)
 
 
 # ---------------------------------------------------------------- results --
@@ -210,6 +300,11 @@ def normalise(text: str) -> str:
     text = re.sub(r"(?<=\d)(rs|rupees?)\b", r" \1", text, flags=re.I)
     text = re.sub(r"\b(rs)(?=\d)", r"\1 ", text, flags=re.I)
     text = re.sub(r"(\d+(?:\.\d+)?)\s?k\b", lambda m: str(Decimal(m.group(1)) * 1000), text, flags=re.I)
+    if has_kannada(text):
+        # "Rameshaniಗೆ" / "500ರೂಪಾಯಿ": Chrome sometimes glues Latin and Kannada together
+        text = re.sub(r"(?<=[A-Za-z0-9])(?=[ಀ-೿])|(?<=[ಀ-೿])(?=[A-Za-z0-9])",
+                      " ", text)
+        text = _KN_RUN.sub(lambda m: _kn_word(m.group(0)), text)
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -325,7 +420,11 @@ def _phrase_in(text: str, phrases) -> bool:
 
 
 def _strip_suffix(word: str) -> str:
-    """Drop a Kannada case suffix: ರಮೇಶ್ಗೆ -> ರಮೇಶ್ (to Ramesh)."""
+    """Drop a Kannada case suffix: ರಮೇಶ್ಗೆ -> ರಮೇಶ್, ರಮೇಶನಿಗೆ -> ರಮೇಶ (to Ramesh)."""
+    for suf in KN_LINK_SUFFIXES:
+        base = word[: -len(suf)]
+        if word.endswith(suf) and len(base) >= 2 and "ಕ" <= base[-1] <= "ಹ":
+            return base
     for suf in KN_SUFFIXES:
         if word.endswith(suf) and len(word) > len(suf) + 1:
             return word[: -len(suf)]
@@ -358,6 +457,21 @@ def _name_forms(raw: str) -> set[str]:
         if raw.casefold().endswith(suf) and len(raw) > len(suf) + 2:
             forms.add(raw[: -len(suf)])
     return forms
+
+
+def _loose_name_forms(raw: str) -> set[str]:
+    """Less certain suffix forms, used only to MATCH a saved customer (always with a note):
+    Kannada heard half in Latin ("Rameshani" + ಗೆ, "Rameshanige") or a genitive (ರಮೇಶನ)."""
+    forms = set()
+    low = raw.casefold()
+    for suf in LATIN_LOOSE_SUFFIXES:
+        if low.endswith(suf) and len(raw) - len(suf) >= 3:
+            forms.add(raw[: -len(suf)])
+    for suf in ("ನ", "ನು"):
+        base = raw[: -len(suf)]
+        if raw.endswith(suf) and len(base) >= 2 and "ಕ" <= base[-1] <= "ಹ":
+            forms.add(base)
+    return forms - {raw}
 
 
 def match_known_customers(tokens: list[Token], known: list[str], notes: list[str] | None = None) -> list[str]:
@@ -395,11 +509,16 @@ def match_known_customers(tokens: list[Token], known: list[str], notes: list[str
     for i, t in enumerate(tokens):
         if i in used or is_keyword(t.low) or not _looks_like_name(t.raw):
             continue
-        keys = {phonetic_key(f) for f in _name_forms(t.raw)}
+        loose = _loose_name_forms(t.raw)
+        keys = {phonetic_key(f) for f in _name_forms(t.raw) | loose}
+        loose_low = {f.casefold() for f in loose}
         hits = [
             name for name in known
-            if name not in found and len(name.split()) == 1 and not same_script(name, t.raw)
-            and len(phonetic_key(name)) >= 3 and phonetic_key(name) in keys
+            if name not in found and len(name.split()) == 1 and (
+                (not same_script(name, t.raw) and len(phonetic_key(name)) >= 3
+                 and phonetic_key(name) in keys)
+                # same script: only an exact name under a Kannada ending ("Rameshani" + ಗೆ)
+                or name.casefold() in loose_low)
         ]
         if hits:
             used.add(i)
@@ -512,10 +631,14 @@ def parse_transaction(text: str, known_customers: list[str]) -> ParsedDraft:
     marked, plain = [], []
     negative = any(re.fullmatch(r"[-−]\d+(\.\d+)?", w) for w in lows)
     unsure_part = False
+    phone = False
     for s in spans:
         skip.update(range(s.start, s.end))
         before = lows[s.start - 1] if s.start > 0 else ""
         after = lows[s.end] if s.end < len(lows) else ""
+        if any(PHONE_RE.fullmatch(w) for w in lows[s.start:s.end]):
+            phone = True
+            continue
         # "2 kg", "3 packets", "2 soaps" are quantities, not money
         if after in QUANTITY_UNITS or after in ITEMS or after.rstrip("s") in ITEMS:
             continue
@@ -548,6 +671,9 @@ def parse_transaction(text: str, known_customers: list[str]) -> ParsedDraft:
         if not valid:
             d.missing.append("amount")
             d.notes.append("The amount was not a valid rupee value.")
+        elif v * 100 > MAX_AMOUNT_PAISE:
+            d.missing.append("amount")
+            d.notes.append("Amount is larger than ₹10,00,000 — please check it.")
         elif lowset & UNCERTAIN_AMOUNT_WORDS:
             d.missing.append("amount")
             d.amount_candidates = [int(v * 100)]
@@ -559,6 +685,8 @@ def parse_transaction(text: str, known_customers: list[str]) -> ParsedDraft:
         d.missing.append("amount")
     else:
         d.missing.append("amount")
+        if phone:
+            d.notes.append("That looked like a phone number, not an amount.")
 
     # ----- payment method
     upi = bool(lowset & UPI_WORDS) or _phrase_in(low_text, UPI_PHRASES)
@@ -579,9 +707,15 @@ def parse_transaction(text: str, known_customers: list[str]) -> ParsedDraft:
     eng_paid = bool(lowset & ENGLISH_PAID)
     took = bool(lowset & TOOK_WORDS)
     shop_gives = _shop_gives(tokens, lowset, known_parts)
+    promised = bool(lowset & FUTURE_WORDS) or _phrase_in(low_text, FUTURE_PHRASES)
+    future = promised and not lowset & PAST_ACTION_WORDS
     if _is_negated(lows):
         d.notes.append("I heard “not”, so I won't record this as said. Tell me what did happen, "
                        "or choose the entry type below.")
+        d.missing.append("type")
+    elif future:
+        d.notes.append("That sounds like money that will be paid later. I only record money that "
+                       "has actually been given or taken. Choose the type only if it already happened.")
         d.missing.append("type")
     elif len(uniq) > 1 and (cred or took) and (rep or paid or sale):
         d.notes.append("That sounds like two entries. Please say them one at a time.")
@@ -629,7 +763,12 @@ def parse_transaction(text: str, known_customers: list[str]) -> ParsedDraft:
         d.missing.append("customer")
 
     # ----- date & description
-    d.yesterday = bool(lowset & YESTERDAY_WORDS)
+    later = {"tomorrow", "naale", "nale", "ನಾಳೆ"}
+    other_date = bool(lowset & (OTHER_DATE_WORDS | later)) or _phrase_in(low_text, OTHER_DATE_PHRASES)
+    d.yesterday = bool(lowset & YESTERDAY_WORDS) and not other_date
+    if other_date:
+        d.notes.append("I can only date an entry today or yesterday from speech, so this will be "
+                       "dated today. Cancel it if that is wrong.")
     items = []
     for t in tokens:
         if t.low in ITEMS and t.low not in ("items", "stuff", "goods") and t.low not in items:
@@ -650,4 +789,11 @@ def looks_like_query(text: str) -> bool:
     if tokens[0] in QUERY_STARTERS or first_two in QUERY_STARTERS:
         return True
     has_amount = bool(find_numbers(tokenize(norm)))
-    return (not has_amount) and bool(set(tokens) & QUERY_WORDS)
+    if has_amount:
+        return False
+    words = set(tokens)
+    if words & QUERY_WORDS:
+        return True
+    actions = TOOK_WORDS | PAID_WORDS | GIVE_VERBS | REPAYMENT_WORDS | {"add", "record", "likh", "likho",
+                                                                      "haaku", "haaki", "bari", "write"}
+    return bool(words & PERIOD_WORDS) and not words & actions

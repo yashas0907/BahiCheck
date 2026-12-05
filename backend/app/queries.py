@@ -20,14 +20,15 @@ PERIOD_WORDS = [
     ("all", {"ever", "overall", "lifetime", "all-time"}),
 ]
 LEDGER_WORDS = {"transactions", "transaction", "history", "khata", "ledger", "entries", "statement",
-                "details", "hisaab", "hisab", "lekka"}
+                "details", "hisaab", "hisab", "lekka", "ಖಾತೆ", "ಲೆಕ್ಕ"}
 OWE_WORDS = {"owe", "owes", "owed", "owing", "baaki", "baki", "pending", "outstanding", "due", "dues",
              "udhaar", "udhar", "udri", "balance", "debt", "ಬಾಕಿ", "ಉದ್ರಿ"}
 RECEIVE_WORDS = {"receive", "received", "receipts", "got", "collected", "collection", "came", "aaya",
                  "mila", "bantu", "income", "earned", "payments", "repayments", "repayment"}
-SALES_WORDS = {"sale", "sales", "sold", "sell", "business", "becha", "vyapar", "turnover", "maaratha",
+SALES_WORDS = {"sale", "sales", "sold", "sell", "business", "becha", "bechi", "bikri", "vikri", "vyapar",
+               "turnover", "maaratha", "maarata", "vyapara",
                "ಮಾರಾಟ"}
-CREDIT_WORDS = {"credit", "udhaar", "udhar", "udri", "udhari", "khata"}
+CREDIT_WORDS = {"credit", "udhaar", "udhar", "udaar", "udri", "udhari", "khata", "saala", "ಸಾಲ", "ಉದ್ರಿ"}
 GIVE_WORDS = {"give", "gave", "given", "diya", "diye", "kottidini", "kotte", "extended"}
 WHO_WORDS = {"who", "whom", "kaun", "kaunse", "kis", "kisne", "yaar", "yaaru", "yaru", "ಯಾರು", "ಯಾರ್", "कौन",
              "list", "customers", "debtors", "everyone", "people"}
@@ -36,7 +37,8 @@ OWE_STRICT = OWE_WORDS - {"udhaar", "udhar", "udri", "ಉದ್ರಿ"}
 TOOK_WORDS = {"took", "take", "taken", "takes", "liya", "liye", "tagondru", "tagondu", "tagondidare",
               "tagondiddare", "tagondidane", "tagondiddane", "ತಗೊಂಡ", "ತಗೊಂಡರು", "ತಗೊಂಡಿದ್ದಾರೆ"}
 PAID_WORDS = {"pay", "paid", "pays", "repaid", "repay", "returned", "return", "kotta", "kottidane",
-              "kottiddane", "kottidare", "kottiddare", "kottaru", "kottidru", "diya", "diye", "jama",
+              "kottiddane", "kottidare", "kottiddare", "kottaru", "kottidru", "kotru", "kottru", "diya",
+              "diye", "jama",
               "wapas", "received", "receive", "got", "collected", "ಕೊಟ್ಟ", "ಕೊಟ್ಟರು",
               "ಕೊಟ್ಟಿದ್ದಾನೆ", "ಕೊಟ್ಟಿದ್ದಾರೆ"}
 UPI_WORDS = {"upi", "gpay", "phonepe", "paytm", "online", "qr"}

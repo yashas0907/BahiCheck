@@ -278,3 +278,51 @@ describe("voice conversation", () => {
     expect(FakeRecognition.last).toBeNull();
   });
 });
+
+describe("what BahiCheck says before asking to save", () => {
+  function installSpeech() {
+    const spoken: string[] = [];
+    (window as any).SpeechSynthesisUtterance = class {
+      text: string; lang = ""; rate = 1; voice = null;
+      onstart: any = null; onend: any = null; onerror: any = null;
+      constructor(t: string) { this.text = t; }
+    };
+    (window as any).speechSynthesis = { speak: (u: any) => spoken.push(u.text), cancel: () => {}, getVoices: () => [] };
+    return spoken;
+  }
+  const cleanup = () => { delete (window as any).speechSynthesis; delete (window as any).SpeechSynthesisUtterance; };
+
+  it("names a new customer, so a misheard name is caught by ear", async () => {
+    const spoken = installSpeech();
+    installRecognition();
+    const NEW = { ...READY_CREDIT, draft: { ...READY_CREDIT.draft, customer_name: "Rmesh", customer_id: null, is_new_customer: true, amount_paise: 30000 } };
+    mockFetch({ "/api/interpret": NEW });
+    render(<Assistant onSaved={() => {}} notify={() => {}} />);
+    await startVoiceCard("Rmesh took 300 on credit");
+    await waitFor(() => expect(spoken.at(-1)).toBe("Rmesh is a new customer. Add 300 rupees to Rmesh's outstanding balance?"));
+    cleanup();
+  });
+
+  it("says when a spoken date could not be used, and does not claim yesterday for today", async () => {
+    const spoken = installSpeech();
+    installRecognition();
+    const TODAY = { ...READY_CREDIT, draft: { ...READY_CREDIT.draft, occurred_at: new Date().toISOString() },
+      notes: ["I can only date an entry today or yesterday from speech, so this will be dated today. Cancel it if that is wrong."] };
+    mockFetch({ "/api/interpret": TODAY });
+    render(<Assistant onSaved={() => {}} notify={() => {}} />);
+    await startVoiceCard("Ramesh took 250 on credit last week");
+    await waitFor(() => expect(spoken.at(-1)).toBe("This will be dated today. Add 250 rupees to Ramesh's outstanding balance?"));
+    cleanup();
+  });
+
+  it("says 'Dated yesterday' only for an entry dated yesterday", async () => {
+    const spoken = installSpeech();
+    installRecognition();
+    const y = new Date(Date.now() - 86_400_000).toISOString();
+    mockFetch({ "/api/interpret": { ...READY_CREDIT, draft: { ...READY_CREDIT.draft, occurred_at: y } } });
+    render(<Assistant onSaved={() => {}} notify={() => {}} />);
+    await startVoiceCard("Ramesh took 250 on credit yesterday");
+    await waitFor(() => expect(spoken.at(-1)).toBe("Dated yesterday. Add 250 rupees to Ramesh's outstanding balance?"));
+    cleanup();
+  });
+});

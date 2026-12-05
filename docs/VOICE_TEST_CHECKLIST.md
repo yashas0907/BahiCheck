@@ -54,6 +54,15 @@ result: it tells us which words (especially Kannada ones) Chrome actually produc
 | 16 | (continue) | "beda" | Cancelled, nothing saved | | |
 | 17 | "Ramesh eshtu baaki idane" | — | Ramesh's balance is spoken | | |
 
+With **ಕನ್ನಡ Kannada (beta)** selected, Chrome writes words in Kannada script. Retest these:
+
+| # | First sentence | Answer | Expected | Chrome heard | Pass? |
+|---|---|---|---|---|---|
+| 14a | "Rameshanige 500 rupayi haaku" | "haudu" | Card: ₹500 udhaar for **Ramesh** (with a "matched it to your customer Ramesh" note), not a new customer. Saved once. | | |
+| 14b | "Suresh 300 rupayi" | "udhaar" | Asks udhaar / repayment / sale; after "udhaar": *Heard “ಉದಾರ್” → udhaar*, card ₹300 udhaar. Say "beda". | | |
+| 14c | "Suresh 100 rupayi kotru" | "phone pe" | Asks cash or UPI; then UPI repayment ₹100. Say "cancel". | | |
+| 14d | "ottu baaki eshtu" | — | Total outstanding is spoken (not "customer not found") | | |
+
 If Chrome writes a Kannada word differently (for example "how do" instead of "haudu"),
 note it: we can add that spelling, but only for spellings you actually saw.
 

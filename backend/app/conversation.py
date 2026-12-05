@@ -184,7 +184,8 @@ def interpret_reply(conn: sqlite3.Connection, text: str, pending: dict) -> dict:
         if after in QUANTITY_UNITS or after in ITEMS:
             continue
         # "the first one", "ondu": a small number word is not an amount correction
-        if "amount" not in missing and s.value < 10 and not (before in CURRENCY or after in CURRENCY)                 and not lows[s.start].isdigit():
+        has_currency = before in CURRENCY or after in CURRENCY
+        if "amount" not in missing and s.value < 10 and not has_currency and not lows[s.start].isdigit():
             continue
         if s.bare_scale and before and not is_keyword(before) \
                 and before not in YES_WORDS | NO_WORDS | POLITE_WORDS:
