@@ -153,7 +153,7 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
     }
     if (!s) {
       setPhase(prev.kind === "processing" ? { kind: "idle" } : prev);
-      const msg = "There is no entry from this session to undo. To cancel an older entry, open History.";
+      const msg = "Undo only cancels the last entry saved on this screen, and there is none. To cancel an older entry, open History.";
       setReplyNote(msg);
       say(msg);
       return;

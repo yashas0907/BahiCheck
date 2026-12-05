@@ -65,9 +65,9 @@ def _check_money_received(conn: sqlite3.Connection, d, notes: list[str]) -> str 
         d.amount_paise = None
         d.amount_candidates = [paid, bal]
         d.missing.append("amount")
-        notes.append(f"{customer['name']} owes only {format_inr(bal)}. If {format_inr(paid)} is right, "
-                     f"the extra {format_inr(paid - bal)} becomes an advance.")
         who = customer["name"]
+        notes.append(f"If {format_inr(paid)} is right, the extra {format_inr(paid - bal)} stays with you as "
+                     f"an advance for {who}.")
         return f"{who} owes {format_inr(bal)}. Did {who} pay {format_inr(paid)} or {format_inr(bal)}?"
     return None
 
@@ -124,14 +124,16 @@ def interpret(conn: sqlite3.Connection, text: str) -> dict:
     notes = list(d.notes)
 
     question = None
+    inferred = None
     # "Suresh paid 500 through UPI": repayment if Suresh owes money, else a sale.
     if d.type is None and d.type_reason == "payment":
         customer = ledger.find_customer(conn, d.customer_name) if d.customer_name else None
         bal = ledger.balance_of(conn, customer["id"]) if customer else 0
         if customer and bal > 0:
             d.type = "repayment"
-            notes.append(f"Recorded as a repayment because {customer['name']} owes {format_inr(bal)}. "
-                         "Change it if this was a new sale.")
+            inferred = (f"Treated as a repayment because {customer['name']} owes {format_inr(bal)}. "
+                        "Change it if this was a new sale.")
+            notes.append(inferred)
         elif d.customer_name:
             question = _check_money_received(conn, d, notes)  # unknown or owes nothing: ask
         else:
@@ -141,6 +143,8 @@ def interpret(conn: sqlite3.Connection, text: str) -> dict:
     # Any repayment, said or inferred: check it against the real balance
     if d.type == "repayment" and question is None and d.customer_name and d.amount_paise:
         question = _check_money_received(conn, d, notes)
+        if question and inferred in notes:
+            notes.remove(inferred)  # the question already says what is owed: one message, not three
 
     if d.type in ("credit", "repayment") and not d.customer_name and "customer" not in d.missing:
         d.missing.append("customer")

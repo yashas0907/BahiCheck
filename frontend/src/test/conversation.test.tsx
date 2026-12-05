@@ -256,7 +256,7 @@ describe("voice conversation", () => {
     const calls = mockFetch({ "/api/interpret": { kind: "command", command: "undo", text: "Undo the last entry.", transcript: "undo" } });
     render(<Assistant onSaved={() => {}} notify={() => {}} />);
     await userEvent.type(screen.getByLabelText(/type an entry or question/i), "undo{enter}");
-    expect(await screen.findByText(/no entry from this session to undo/)).toBeInTheDocument();
+    expect(await screen.findByText(/Undo only cancels the last entry saved on this screen, and there is none/)).toBeInTheDocument();
     expect(calls.some((c) => c.url.includes("/void"))).toBe(false);
   });
 

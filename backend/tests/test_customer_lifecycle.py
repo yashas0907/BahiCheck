@@ -226,3 +226,14 @@ def test_pending_context_survives_an_unclear_answer(shop):
     r = interpret_reply(shop, "banana", p)
     assert r["action"] == "unclear" and "Kiran is not in your khata yet" in r["text"]
     assert pending_from(interpret(shop, "Kiran paid 300 by UPI"))["question"] == p["question"]
+
+
+def test_overpayment_card_has_one_clear_note_not_three(shop):
+    r = interpret(shop, "Suresh paid 500 by UPI")
+    assert r["question"] == "Suresh owes ₹250. Did Suresh pay ₹500 or ₹250?"
+    assert r["notes"] == ["If ₹500 is right, the extra ₹250 stays with you as an advance for Suresh."]
+
+
+def test_inferred_repayment_still_explains_itself(shop):
+    r = interpret(shop, "Suresh paid 200 by UPI")
+    assert r["status"] == "ready" and any(n.startswith("Treated as a repayment because Suresh owes") for n in r["notes"])

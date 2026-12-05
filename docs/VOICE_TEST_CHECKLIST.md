@@ -42,7 +42,7 @@ result: it tells us which words (especially Kannada ones) Chrome actually produc
 | 9 | "Ramesh took 50 rupees on credit", then "haan" | Saved once | | |
 | 10 | Tap mic, "yes" | "That entry is already saved." Nothing new in History | | |
 | 11 | Tap mic, "undo last entry" | "Entry cancelled". History shows the entry marked cancelled | | |
-| 12 | Tap mic, "undo" again | "There is no entry from this session to undo…" | | |
+| 12 | Tap mic, "undo" again | "Undo only cancels the last entry saved on this screen, and there is none…" | | |
 | 13 | "Ramesh took 50 rupees on credit", tap **Confirm & save** while BahiCheck is listening, then say "yes" | Exactly one entry saved | | |
 
 ## C. Kannada words (try with English (India), then with ಕನ್ನಡ Kannada (beta) selected)
