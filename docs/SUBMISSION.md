@@ -33,7 +33,7 @@ Before a demo, click **Reload sample data** on the dashboard so the numbers belo
 | 0:00–0:20 | The problem: udhaar lives in notebooks and memory. Dashboard: total outstanding, today's sales, cash vs UPI. Point out the *Sample* badges. |
 | 0:20–1:00 | Core story steps 1–2 above. |
 | 1:00–1:20 | **"Ramesh ge 250 rupees udhaar haaku"** — romanised Kannada/Hinglish bookkeeping words. Tap **Cancel**: nothing is saved. |
-| 1:20–1:45 | **"Suresh paid 500 rupees"** — BahiCheck asks *cash or UPI?* and warns that it exceeds what Suresh owes. Choose UPI, confirm. |
+| 1:20–1:45 | **"Suresh paid 500 rupees by UPI"** — Suresh owes only ₹250, so BahiCheck asks *"Did Suresh pay ₹500 or ₹250?"* instead of saving. Say **"250"**, then **"yes"**. |
 | 1:45–2:15 | **"Who still owes me money?"** and **"How much did I receive through UPI today?"** — answers from saved data, read aloud. |
 | 2:15–2:40 | Khata → a customer's ledger with running balance. History → cancel an entry: a reversal is added and the original stays visible. |
 | 2:40–3:00 | One-command Docker start, no API keys, integer-paise ledger, automated tests. |
@@ -42,9 +42,9 @@ Before a demo, click **Reload sample data** on the dashboard so the numbers belo
 
 | Area | How it was verified |
 |---|---|
-| Backend (ledger, parser, queries, API, persistence) | 103 automated tests (`cd backend && python -m pytest -q`) |
-| Frontend (speech states, voice → confirm → save, spoken-reply speed, formatting) | 28 automated tests (`cd frontend && npm test`) using simulated speech recognition and synthesis |
-| Real microphone input | Manually tested by the developer with a real microphone in a browser that provides the Web Speech API |
+| Backend (ledger, parser, queries, API, persistence, customers, dates) | 442 automated tests (`cd backend && python -m pytest -q`) |
+| Frontend (speech states, voice → confirm → save, spoken checks, customer card, dates, formatting) | 56 automated tests (`cd frontend && npm test`) using simulated speech recognition and synthesis |
+| Real microphone input | Earlier phases: manually tested by the developer. The customer and date features have **not** yet been tried with a real microphone; see `docs/VOICE_TEST_CHECKLIST.md` sections E and F |
 | Docker | Fresh clone → `docker compose up` builds and serves the app; data persists across restarts |
 | Kannada (`kn-IN`) recognition | **Beta** — Kannada keywords are covered by text-based tests only; recognition quality with real Kannada speakers has not been measured |
 | Browsers other than Chrome | Not tested |
@@ -54,11 +54,12 @@ Before a demo, click **Reload sample data** on the dashboard so the numbers belo
 - **Speech recognition** is provided by the browser's Web Speech API. In Chrome, audio is processed by Google's speech service; BahiCheck's server only receives the resulting text. Availability and terms are outside the project's control. Where the API is missing, the app says so and the text box works the same way.
 - **Speech output** uses the browser's speech synthesis; available voices vary by device.
 - **No paid AI APIs or language models.** Transaction understanding is a deterministic, rule-based parser. Running cost is a small container and a SQLite file.
-- **No authentication.** This is a single-shop prototype; run it on a trusted machine or network.
+- **No authentication.** This is a single-shop prototype; run it on a trusted machine or network. Anyone who can reach it can also wipe it with the reset button/endpoint.
 
 ## Known limitations
 
 - One entry per sentence; sentences such as "Ramesh and Suresh each took 100" are not split.
-- Hindi number words other than *dedh/dhai sau* and *hazaar* (e.g. "paanch sau") are not converted; BahiCheck asks for the amount instead of guessing.
+- An entry said with an unclear date ("last week") waits for the day; it is never quietly dated today.
+- The hosted Render demo does not keep data across restarts.
 - A spoken longer name ("Ramesh Kumar") may be matched to an existing customer ("Ramesh"); the confirmation card shows this and it can be edited before saving.
 - Replies are spoken in English.

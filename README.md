@@ -14,7 +14,7 @@ Theme: livelihoods & small business · State: Karnataka.
 
 ## Live demo
 
-**https://bahicheck.onrender.com** (Render free tier). The first visit after a quiet period can take up to a minute while the service wakes up. The demo resets to the labelled sample data whenever it restarts, so entries are not kept permanently. Use Chrome and allow the microphone for voice; typing works everywhere.
+**https://bahicheck.onrender.com** (Render free tier). The first visit after a quiet period can take up to a minute while the service wakes up. The demo resets to the labelled sample data whenever it restarts, so entries are not kept permanently (see [the guide, §13](docs/ARCHITECTURE_AND_DATABASE_GUIDE.md#13-render-persistence-after-restart-or-redeploy)). The hosted demo runs whatever was last deployed; work on unmerged branches is not on it. Use Chrome and allow the microphone for voice; typing works everywhere.
 
 ## Quick start (evaluators)
 
@@ -51,7 +51,10 @@ record your own. Your own entries are never marked as sample.
 | Tap mic → speak → live transcript (Web Speech API, `en-IN`, `kn-IN` beta) | Implemented |
 | Idle / listening / processing / error / unsupported / permission-denied states | Implemented + unit-tested |
 | Text input fallback (same pipeline as voice) | Implemented + tested |
-| Deterministic parsing: customer, amount, udhaar / repayment / sale, cash / UPI, items, "yesterday" | Implemented + tested |
+| Deterministic parsing: customer, amount, udhaar / repayment / sale, cash / UPI, items | Implemented + tested |
+| Entry dates: today, yesterday, day before yesterday, "3 days ago", weekdays, "3 December" (English / Hindi / Kannada); shown with the weekday on the card; unclear dates are asked about, never dated today | Implemented + tested |
+| Add a customer with no money ("Add a new customer named Ravi", "ಹೊಸ ಗ್ರಾಹಕ ರವಿ ಸೇರಿಸಿ") after a yes; never duplicated | Implemented + tested |
+| Payments checked against the real balance: unknown payer, customer who owes nothing, or more than owed → asked, never saved as said | Implemented + tested |
 | Clarification when amount / name / type / method is unclear (never guesses) | Implemented + tested |
 | Confirmation card with Confirm & save / Edit / Cancel, live balance preview | Implemented |
 | Nothing is saved before Confirm; double-tap protection (idempotent request id) | Implemented + tested |
@@ -91,7 +94,9 @@ CORS or proxy configuration to get wrong.
 - **Idempotent saves:** every confirmation card carries a `client_request_id`; a retried or double-tapped save returns the existing entry instead of writing twice.
 - A **new customer is only created** when the confirmation card showed "new customer" and the shopkeeper confirmed. Close name matches ("Rameshh" → "Ramesh") are suggested.
 - Times stored as UTC epoch seconds; "today"/"yesterday" use **India Standard Time** (UTC+05:30).
-- Repayments larger than the outstanding amount are allowed but flagged (the excess becomes an advance).
+- A payment from a customer who is not in the khata, who owes nothing, or who pays more than they owe is **asked about**, never saved as heard. An advance (negative balance) only happens when the shopkeeper explicitly picks the larger amount or *Repayment*.
+- **Adding a customer writes no transaction** (no ₹0 entries). A same-name customer is never created twice (409); look-alike names (Rmesh/Ramesh, Laxmi/Lakshmi, ರಮೇಶ್/Ramesh) are suggested, never merged.
+- An entry's date (`occurred_at`) is what was said; `created_at` is when it was saved. Past dates are stored at 12:00 IST. Future dates and dates over a year old are refused.
 
 ### API
 
@@ -102,13 +107,17 @@ CORS or proxy configuration to get wrong.
 | GET | `/api/customers` | Customers with balances |
 | GET | `/api/customers/{id}` | Customer ledger with running balance |
 | GET | `/api/transactions?period=today\|yesterday\|week\|month\|all&type=` | History + period totals |
-| POST | `/api/interpret` | Transcript → draft transaction **or** computed answer (never writes) |
+| POST | `/api/customers` | Add a customer with no entries (409 if the name exists) |
+| POST | `/api/interpret` | Transcript → draft transaction, customer card **or** computed answer (never writes) |
+| POST | `/api/interpret/reply` | An answer to the open card → update / confirm / cancel / undo / unclear (never writes) |
 | POST | `/api/transactions/preview` | Validate an edited draft, show balance change (never writes) |
 | POST | `/api/transactions` | Save a confirmed entry (idempotent on `client_request_id`) |
 | POST | `/api/transactions/{id}/void` | Cancel via audited reversal |
-| POST | `/api/demo/reset` | `{"mode":"sample"}` reload sample data · `{"mode":"empty"}` clear all |
+| POST | `/api/demo/reset` | `{"mode":"sample"}` reload sample data · `{"mode":"empty"}` clear all (**unauthenticated**) |
 
 Interactive docs: http://localhost:8000/api/docs
+
+Full detail, with what was verified and what was not: **[docs/ARCHITECTURE_AND_DATABASE_GUIDE.md](docs/ARCHITECTURE_AND_DATABASE_GUIDE.md)**.
 
 ---
 
@@ -155,9 +164,21 @@ Or build the UI once (`cd frontend && npm run build`) and open http://localhost:
 ## Tests
 
 ```bash
-cd backend && python -m pytest -q        # ledger, parser, queries, API, persistence
+cd backend && python -m pytest -q        # ledger, parser, queries, API, persistence, customers, dates
 cd frontend && npm test                  # speech hook states, voice→confirm→save flow, formatting
+cd frontend && npx tsc -b && npm run build
 ```
+
+Status on branch `phase1-financial-accuracy` (5 Dec 2026):
+
+| Check | Result |
+|---|---|
+| Backend `pytest` | **442 passed** |
+| Frontend `vitest` | **56 passed** (speech is simulated) |
+| `tsc -b`, `vite build` | clean |
+| API run against a throwaway database (health, customers, unknown/zero/over payments, dates, idempotent save, void) | 16/16 checks passed; data and voids survived a server restart, sample data not reseeded |
+| Browser, typed input, desktop and 375 px | customer card → yes → ₹0 khata; "last week" → *Date needed* → "3 December" → saved as 3 Dec 12:00 IST; overpayment asked; unknown payer asked; no horizontal overflow; no console errors from the app |
+| Real microphone | **Not tested in this phase.** Use [docs/VOICE_TEST_CHECKLIST.md](docs/VOICE_TEST_CHECKLIST.md) |
 
 ## Configuration
 
@@ -174,15 +195,26 @@ Data lives in the `bahicheck-data` Docker volume and survives `docker compose do
 
 ## Known limitations
 
-- Prototype: single shop, no login. Anyone who can reach the port can read and change the ledger — run it on a trusted machine/network.
-- Voice recognition quality depends on the browser's speech service; Kannada support is beta.
-- No OCR/handwritten ledger reconciliation, SMS reminders, or multi-device sync yet.
+- **Prototype: single shop, no login.** Anyone who can reach the port can read and change the ledger, and `POST /api/demo/reset` wipes it in one request. Run it on a trusted machine/network only.
+- **No backups or export.** With Docker the named volume is the only copy; on the Render free plan nothing persists across restarts.
+- Voice recognition quality depends on the browser's speech service; Kannada support is beta and has not been measured with real Kannada speakers. Replies are spoken in English.
+- A name said in Kannada script is saved in Kannada script (ರವಿ). It is a different customer from "Ravi" as far as the database is concerned; the card warns about the look-alike but cannot prevent it if the shopkeeper confirms.
+- Voice "undo" only reaches the entry saved in the current page session; older entries are cancelled from History.
+- One entry per sentence; "Ramesh and Suresh each took 100" is not split.
+- No OCR/handwritten ledger reconciliation, SMS reminders, or multi-device sync.
+
+## Safe to demo / do not claim
+
+**Safe to demo** (covered by automated tests and the browser pass above): voice or typed entry → card → confirm; clarifying questions answered by voice or typing; cancel, undo, repeated "yes" saving once; adding a customer with no money; unknown payer / owes-nothing / overpayment questions; dates with the weekday; balance questions; Kannada keywords typed or (beta) spoken; `docker compose up` with a persistent volume.
+
+**Do not claim:** production readiness; security, multi-user or multi-shop support; data persistence on the hosted Render demo; measured speech accuracy (accents, noise, Kannada speech); browsers other than Chrome; that BahiCheck itself does speech recognition (the browser does; in Chrome audio goes to Google).
 
 ## Project layout
 
 ```
 backend/app/        FastAPI app, parser, ledger, queries, seed data
 backend/tests/      pytest suite
+docs/               architecture & database guide, real-microphone checklist, demo guide
 frontend/src/       React UI (views/, components/, lib/speech.ts, lib/api.ts)
 frontend/src/test/  Vitest + Testing Library suite
 Dockerfile          multi-stage build (Node → Python)
