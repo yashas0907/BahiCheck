@@ -7,10 +7,17 @@ from datetime import timedelta
 
 from . import ledger
 from .money import format_inr
+from .conversation import classify_command, is_method_only
 from .parser import looks_like_query, parse_transaction
 from .queries import answer_query
 from .timeutil import now_utc
 
+COMMAND_TEXT = {
+    "confirm": "There is nothing waiting to be confirmed. Say an entry, like “Ramesh took 250 rupees on credit”.",
+    "cancel": "There is nothing to cancel.",
+    "undo": "Undo the last entry.",
+    "answer": "Nothing is waiting for an answer. Say the whole entry, like “Suresh paid 500 rupees by UPI”.",
+}
 TYPE_LABELS = {"credit": "udhaar (credit)", "repayment": "repayment", "sale": "sale"}
 
 
@@ -39,6 +46,11 @@ def interpret(conn: sqlite3.Connection, text: str) -> dict:
         return {"kind": "not_understood", "text": "I didn't hear anything. Please try again."}
     if len(text) > 500:
         text = text[:500]
+    # A bare "yes" / "cancel" / "undo" / "cash" with no card waiting is a command, not an entry.
+    command = classify_command(text)
+    if command or is_method_only(text):
+        return {"kind": "command", "command": command or "answer", "text": COMMAND_TEXT[command or "answer"],
+                "transcript": text}
     if looks_like_query(text):
         return answer_query(conn, text)
 

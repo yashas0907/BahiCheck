@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from . import assistant, ledger, seed
+from . import assistant, conversation, ledger, seed
 from .db import connect, init_db
 from .timeutil import iso_ist, now_utc, period_range, to_ts
 
@@ -105,6 +105,25 @@ class TextIn(BaseModel):
         return v
 
 
+class PendingIn(BaseModel):
+    """The confirmation card that is waiting for an answer."""
+    type: Literal["credit", "repayment", "sale"] | None = None
+    method: Literal["credit", "cash", "upi"] | None = None
+    amount_paise: int | None = Field(default=None, gt=0)
+    customer_name: str | None = Field(default=None, max_length=60)
+    description: str | None = Field(default=None, max_length=200)
+    occurred_at: str | None = Field(default=None, max_length=40)
+    missing: list[str] = Field(default_factory=list, max_length=10)
+    name_candidates: list[str] = Field(default_factory=list, max_length=10)
+    amount_candidates: list[int] = Field(default_factory=list, max_length=10)
+    question: str | None = Field(default=None, max_length=300)
+    transcript: str | None = Field(default=None, max_length=1000)
+
+
+class ReplyIn(TextIn):
+    pending: PendingIn
+
+
 class VoidIn(BaseModel):
     reason: str | None = Field(default=None, max_length=200)
 
@@ -174,6 +193,12 @@ def void(txn_id: int, body: VoidIn, conn: sqlite3.Connection = Depends(get_conn)
 @app.post("/api/interpret")
 def interpret(body: TextIn, conn: sqlite3.Connection = Depends(get_conn)):
     return assistant.interpret(conn, body.text)
+
+
+@app.post("/api/interpret/reply")
+def interpret_reply(body: ReplyIn, conn: sqlite3.Connection = Depends(get_conn)):
+    """An answer to the card that is waiting. Never writes and never starts a new entry."""
+    return conversation.interpret_reply(conn, body.text, body.pending.model_dump())
 
 
 @app.post("/api/demo/reset")
