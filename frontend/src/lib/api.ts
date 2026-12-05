@@ -106,7 +106,35 @@ export interface NotUnderstood {
   suggestions?: string[];
 }
 
-export type InterpretResult = TransactionResult | AnswerResult | NotUnderstood;
+/** A bare "yes" / "cancel" / "undo" / "cash" said when no card is waiting. */
+export interface CommandResult {
+  kind: "command";
+  command: "confirm" | "cancel" | "undo" | "answer";
+  text: string;
+  transcript: string;
+}
+
+export type InterpretResult = TransactionResult | AnswerResult | NotUnderstood | CommandResult;
+
+/** The confirmation card waiting for an answer, sent with a spoken or typed reply. */
+export interface Pending {
+  type: TxnType | null;
+  method: Method | null;
+  amount_paise: number | null;
+  customer_name: string | null;
+  description: string | null;
+  occurred_at: string | null;
+  missing: string[];
+  name_candidates: string[];
+  amount_candidates: number[];
+  question: string;
+  transcript: string | null;
+}
+
+export type ReplyResult =
+  | { kind: "reply"; action: "update"; understood: string; result: TransactionResult }
+  | { kind: "reply"; action: "confirm" | "cancel" | "undo" }
+  | { kind: "reply"; action: "unclear"; text: string };
 
 export class ApiError extends Error {
   status: number;
@@ -170,6 +198,8 @@ export const api = {
     ),
   interpret: (text: string, language: string) =>
     request<InterpretResult>("/api/interpret", { method: "POST", body: JSON.stringify({ text, language }) }),
+  reply: (text: string, pending: Pending) =>
+    request<ReplyResult>("/api/interpret/reply", { method: "POST", body: JSON.stringify({ text, pending }) }),
   preview: (body: Omit<SaveBody, "source" | "transcript" | "client_request_id" | "allow_new_customer">) =>
     request<Draft>("/api/transactions/preview", { method: "POST", body: JSON.stringify(body) }),
   save: (body: SaveBody) =>

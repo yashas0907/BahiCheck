@@ -56,7 +56,8 @@ export interface VoiceReplies {
   speaking: boolean;
   lastText: string | null;
   error: string | null;
-  say: (text: string) => void;
+  /** Speak a reply. onDone runs once it has finished (or at once when replies are off). */
+  say: (text: string, onDone?: () => void) => void;
   stop: () => void;
   replay: () => void;
 }
@@ -79,7 +80,7 @@ export function useVoiceReplies(lang = "en-IN"): VoiceReplies {
   }, [supported]);
 
   const play = useCallback(
-    (spoken: string) => {
+    (spoken: string, onDone?: () => void) => {
       if (!supported || !spoken) return;
       try {
         const ss = synth();
@@ -96,13 +97,18 @@ export function useVoiceReplies(lang = "en-IN"): VoiceReplies {
           if (current.current === u) {
             current.current = null;
             setSpeaking(false);
+            onDone?.();
           }
         };
         u.onerror = (e) => {
           if (current.current !== u) return;
           current.current = null;
           setSpeaking(false);
-          if (e.error !== "interrupted" && e.error !== "canceled") setError("Voice reply couldn't play. The answer is shown on screen.");
+          // Interrupted on purpose (mic tapped, Stop): don't continue the conversation.
+          if (e.error !== "interrupted" && e.error !== "canceled") {
+            setError("Voice reply couldn't play. The answer is shown on screen.");
+            onDone?.();
+          }
         };
         current.current = u;
         setError(null);
@@ -112,22 +118,24 @@ export function useVoiceReplies(lang = "en-IN"): VoiceReplies {
         current.current = null;
         setSpeaking(false);
         setError("Voice reply couldn't play. The answer is shown on screen.");
+        onDone?.();
       }
     },
     [supported, lang],
   );
 
   const say = useCallback(
-    (text: string) => {
+    (text: string, onDone?: () => void) => {
       const spoken = toSpokenText(text);
       setLastText(spoken);
-      if (enabled) play(spoken);
+      if (enabled && supported) play(spoken, onDone);
+      else if (onDone) setTimeout(onDone, 0);
     },
     [enabled, play],
   );
 
   const replay = useCallback(() => {
-    if (lastText) play(lastText);
+    if (lastText) play(lastText); // a replay never re-opens the microphone
   }, [lastText, play]);
 
   const setEnabled = useCallback(

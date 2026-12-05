@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { AlertTriangle, Check, Info, Loader2, Pencil, UserPlus, X } from "lucide-react";
-import { api, ApiError, newRequestId, type Draft, type Method, type Transaction, type TransactionResult, type TxnType } from "../lib/api";
+import { api, ApiError, newRequestId, type Draft, type Method, type Pending, type Transaction, type TransactionResult, type TxnType } from "../lib/api";
 import { formatINR, METHOD_LABEL, paiseToRupeeInput, rupeesToPaise, TYPE_LABEL } from "../lib/format";
 
 interface Fields {
@@ -17,11 +17,21 @@ export interface SavedInfo {
   duplicate: boolean;
 }
 
+/** Lets a spoken answer act on the open card (see Assistant). */
+export interface ConfirmHandle {
+  /** The card as it is now, to send with a spoken or typed answer. */
+  pending: () => Pending;
+  /** Save through the normal path. "busy" while a save is in flight, so a repeated "yes" is ignored. */
+  trySave: () => "started" | "busy" | "incomplete";
+  question: () => string;
+}
+
 interface Props {
   result: TransactionResult | null; // null = manual entry
   source: "voice" | "text" | "manual";
   onSaved: (s: SavedInfo) => void;
   onCancel: () => void;
+  handleRef?: Ref<ConfirmHandle>;
 }
 
 const spoken = (m: Method | null) => (m === "cash" ? " cash" : m === "upi" ? " UPI" : "");
@@ -46,7 +56,7 @@ function initialFields(r: TransactionResult | null): Fields {
   };
 }
 
-export default function ConfirmCard({ result, source, onSaved, onCancel }: Props) {
+export default function ConfirmCard({ result, source, onSaved, onCancel, handleRef }: Props) {
   const [f, setF] = useState<Fields>(() => initialFields(result));
   const [editing, setEditing] = useState(result === null);
   const [preview, setPreview] = useState<Draft | null>(result?.status === "ready" ? result.draft : null);
@@ -150,6 +160,32 @@ export default function ConfirmCard({ result, source, onSaved, onCancel }: Props
           : missing.includes("customer")
             ? "Which customer is this for?"
             : "Was it paid by cash or UPI?";
+
+  const savingRef = useRef(false);
+  savingRef.current = saving;
+  useImperativeHandle(handleRef, () => ({
+    pending: () => ({
+      type: f.type,
+      method: f.type === "credit" ? "credit" : f.method,
+      amount_paise: amountPaise,
+      customer_name: f.customer.trim() || null,
+      description: f.description.trim() || null,
+      occurred_at: occurredAt,
+      missing,
+      name_candidates: result?.name_candidates ?? [],
+      amount_candidates: result?.amount_candidates ?? [],
+      question,
+      transcript: result?.transcript ?? null,
+    }),
+    trySave: () => {
+      if (savingRef.current) return "busy";
+      if (!complete || !preview || !f.type || !amountPaise) return "incomplete";
+      savingRef.current = true;
+      void save();
+      return "started";
+    },
+    question: () => question,
+  }));
 
   return (
     <section className={`card confirm confirm-${f.type ?? "open"}`} aria-labelledby="confirm-title">

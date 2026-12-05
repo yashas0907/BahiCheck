@@ -117,6 +117,38 @@ describe("useVoiceReplies", () => {
     expect(result.current.error).toBeNull(); // an interruption is not an error
   });
 
+  it("onDone runs after a reply finishes, so the mic can listen for the answer", () => {
+    const { result } = renderHook(() => useVoiceReplies());
+    const done = vi.fn();
+    act(() => result.current.say("Was it paid by cash or UPI?", done));
+    expect(done).not.toHaveBeenCalled(); // never while BahiCheck is still talking
+    act(() => fake.finish());
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it("onDone does not run when a reply is interrupted on purpose", () => {
+    const { result } = renderHook(() => useVoiceReplies());
+    const done = vi.fn();
+    act(() => result.current.say("Was it paid by cash or UPI?", done));
+    act(() => result.current.stop());
+    act(() => result.current.say("Something else."));
+    act(() => fake.finish());
+    expect(done).not.toHaveBeenCalled();
+  });
+
+  it("onDone still runs when replies are off or playback fails", async () => {
+    const { result } = renderHook(() => useVoiceReplies());
+    const failed = vi.fn();
+    act(() => result.current.say("Cash or UPI?", failed));
+    act(() => fake.fail("synthesis-failed"));
+    expect(failed).toHaveBeenCalledTimes(1);
+    act(() => result.current.setEnabled(false));
+    const off = vi.fn();
+    act(() => result.current.say("Cash or UPI?", off));
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+    expect(off).toHaveBeenCalledTimes(1);
+  });
+
   it("stop ends playback and replay speaks the last reply again", () => {
     const { result } = renderHook(() => useVoiceReplies());
     act(() => result.current.say("Ramesh owes you ₹700."));

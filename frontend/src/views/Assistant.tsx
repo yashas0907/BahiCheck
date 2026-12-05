@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { AlertTriangle, CheckCircle2, Keyboard, Loader2, Mic, MicOff, PenLine, RotateCcw, Send, Square, Undo2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Info, Keyboard, Loader2, Mic, MicOff, PenLine, RotateCcw, Send, Square, Undo2 } from "lucide-react";
 import { api, ApiError, type InterpretResult, type TransactionResult } from "../lib/api";
 import { formatINR, TYPE_LABEL } from "../lib/format";
 import { LANGUAGES, micPermissionState, SPEECH_ERROR_MESSAGES, useSpeechRecognition } from "../lib/speech";
 import { useVoiceReplies } from "../lib/voiceReplies";
 import VoiceControls from "../components/VoiceControls";
-import ConfirmCard, { confirmQuestion, type SavedInfo } from "../components/ConfirmCard";
+import ConfirmCard, { confirmQuestion, type ConfirmHandle, type SavedInfo } from "../components/ConfirmCard";
 import AnswerCard from "../components/AnswerCard";
 import { navigate } from "../lib/nav";
 
@@ -21,7 +21,7 @@ const EXAMPLES = [
 type Phase =
   | { kind: "idle" }
   | { kind: "processing"; text: string }
-  | { kind: "result"; result: InterpretResult; source: "voice" | "text" }
+  | { kind: "result"; result: InterpretResult; source: "voice" | "text" | "manual" }
   | { kind: "manual" }
   | { kind: "saved"; saved: SavedInfo; undone?: boolean }
   | { kind: "failed"; message: string; text: string; source: "voice" | "text" };
@@ -55,6 +55,16 @@ function savedSentence(s: SavedInfo): string {
   return line;
 }
 
+const REPEAT_LINE = "This looks like a repeat of an entry saved a moment ago. Save it again only if it is a separate entry.";
+
+/** What BahiCheck asks about a card: the open question, or "save this?". */
+function cardPrompt(r: TransactionResult): string {
+  if (r.status !== "ready") return r.question;
+  const d = r.draft;
+  if (d.possible_duplicate) return REPEAT_LINE;
+  return confirmQuestion({ type: d.type, method: d.method, amount_paise: d.amount_paise, customer: d.customer_name ?? "" });
+}
+
 export default function Assistant({ onSaved, notify, startTyping = false }: { onSaved: () => void; notify: (m: string) => void; startTyping?: boolean }) {
   const [lang, setLang] = useState(() => localStorage.getItem(LS_LANG) ?? "en-IN");
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
@@ -63,38 +73,174 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
   const [permDenied, setPermDenied] = useState(false);
   const [undoing, setUndoing] = useState(false);
   const [transcriptSource, setTranscriptSource] = useState<"voice" | "text">("voice");
+  // Conversation about the open card
+  const [turn, setTurn] = useState(0); // a new card (or an answered one) remounts ConfirmCard
+  const [heard, setHeard] = useState<{ said: string; understood: string } | null>(null);
+  const [replyNote, setReplyNote] = useState<string | null>(null);
+  const [replyBusy, setReplyBusy] = useState(false);
+  const replyBusyRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const resultRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<ConfirmHandle>(null);
+  const lastSavedRef = useRef<SavedInfo | null>(null); // the entry "undo" refers to (this session only)
   const language = LANGUAGES.find((l) => l.code === lang) ?? LANGUAGES[0];
+
+  const cardOpen = phase.kind === "manual" || (phase.kind === "result" && phase.result.kind === "transaction");
+  // Latest values for callbacks that run after a reply is spoken or a request returns
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  const cardOpenRef = useRef(cardOpen);
+  cardOpenRef.current = cardOpen;
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  const permRef = useRef(permDenied);
+  permRef.current = permDenied;
 
   const voice = useVoiceReplies("en-IN");
   const say = voice.say;
   const stopSpeaking = voice.stop;
 
+  const inputHandler = useRef<(text: string, source: "voice" | "text") => void>(() => {});
+  const speech = useSpeechRecognition((text) => inputHandler.current(text, "voice"));
+  const startListening = speech.start;
+  const speechSupported = speech.supported;
+
+  /** After BahiCheck asks about the open card in a voice conversation, listen once for the answer. */
+  const listenForAnswer = useCallback(() => {
+    if (!speechSupported || !cardOpenRef.current || permRef.current) return;
+    startListening(langRef.current);
+  }, [speechSupported, startListening]);
+
+  const sayCard = useCallback(
+    (r: TransactionResult, prefix: string, listen: boolean) => say(prefix + cardPrompt(r), listen ? listenForAnswer : undefined),
+    [say, listenForAnswer],
+  );
+
+  async function undo(saved: SavedInfo): Promise<boolean> {
+    setUndoing(true);
+    try {
+      await api.void(saved.transaction.id, "Undone right after saving");
+      if (lastSavedRef.current?.transaction.id === saved.transaction.id) lastSavedRef.current = null;
+      setPhase({ kind: "saved", saved, undone: true });
+      onSaved();
+      notify("Entry cancelled. The original stays in history, marked as cancelled.");
+      return true;
+    } catch (e) {
+      notify(e instanceof ApiError ? e.message : "Could not undo.");
+      return false;
+    } finally {
+      setUndoing(false);
+    }
+  }
+
+  async function undoLast(prev: Phase) {
+    const s = lastSavedRef.current;
+    if (!s) {
+      setPhase(prev.kind === "processing" ? { kind: "idle" } : prev);
+      const msg = "There is no entry from this session to undo. To cancel an older entry, open History.";
+      setReplyNote(msg);
+      say(msg);
+      return;
+    }
+    if (await undo(s)) say(`Undone. The ${actionLine(s)} entry was cancelled.`);
+    else setPhase(prev.kind === "processing" ? { kind: "idle" } : prev);
+  }
+
   const process = useCallback(
     async (text: string, source: "voice" | "text") => {
       const clean = text.trim();
       if (!clean) return;
+      const prev = phaseRef.current;
       setTranscript(clean);
       setTranscriptSource(source);
+      setHeard(null);
+      setReplyNote(null);
       setPhase({ kind: "processing", text: clean });
       try {
         const result = await api.interpret(clean, lang);
+        if (result.kind === "command") {
+          const savedShown = prev.kind === "saved" && !prev.undone;
+          if (result.command === "undo") return void undoLast(prev);
+          if (savedShown && (result.command === "confirm" || result.command === "cancel")) {
+            // A late or repeated "yes" never saves twice.
+            const msg = result.command === "confirm" ? "That entry is already saved." : "That entry is already saved. Say “undo” to cancel it.";
+            setPhase(prev);
+            setReplyNote(msg);
+            say(msg);
+            return;
+          }
+          setPhase({ kind: "result", result: { kind: "not_understood", text: result.text }, source });
+          say(result.text);
+          return;
+        }
         setPhase({ kind: "result", result, source });
-        if (result.kind === "answer" || result.kind === "not_understood") say(result.text);
-        else if (result.status === "ready") {
-          const d = result.draft;
-          if (d.possible_duplicate) say("This looks like a repeat of an entry saved a moment ago. Save it again only if it is a separate entry.");
-          else say(confirmQuestion({ type: d.type, method: d.method, amount_paise: d.amount_paise, customer: d.customer_name ?? "" }));
-        } else say(result.question);
+        if (result.kind === "transaction") {
+          setTurn((t) => t + 1);
+          sayCard(result, "", source === "voice");
+        } else say(result.text);
       } catch (e) {
         setPhase({ kind: "failed", message: e instanceof ApiError ? e.message : "Something went wrong.", text: clean, source });
       }
     },
-    [lang, say],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [lang, say, sayCard],
   );
 
-  const speech = useSpeechRecognition((text) => process(text, "voice"));
+  function cancelCard(message = "Cancelled. Nothing was saved.") {
+    stopSpeaking();
+    speech.cancel();
+    setTranscript("");
+    setHeard(null);
+    setPhase({ kind: "idle" });
+    setReplyNote(message);
+    say(message);
+  }
+
+  /** A spoken or typed answer to the open card. It can only change or resolve that card. */
+  async function reply(text: string, source: "voice" | "text") {
+    const card = cardRef.current;
+    const clean = text.trim();
+    if (!card || !clean || replyBusyRef.current) return; // one answer at a time
+    replyBusyRef.current = true;
+    setTranscript(clean);
+    setTranscriptSource(source);
+    setReplyNote(null);
+    setReplyBusy(true);
+    const voiceTurn = source === "voice";
+    try {
+      const r = await api.reply(clean, card.pending());
+      if (!cardOpenRef.current) return; // the card was closed while we waited
+      if (r.action === "update") {
+        const p = phaseRef.current;
+        const src = p.kind === "result" ? p.source : "manual";
+        setHeard({ said: clean, understood: r.understood });
+        setTurn((t) => t + 1);
+        setPhase({ kind: "result", result: r.result, source: src });
+        sayCard(r.result, `Got it, ${r.understood}. `, voiceTurn);
+      } else if (r.action === "confirm") {
+        if (card.trySave() === "incomplete") {
+          const q = card.question();
+          setReplyNote(`Not saved yet. ${q}`);
+          say(q, voiceTurn ? listenForAnswer : undefined);
+        }
+      } else if (r.action === "cancel" || r.action === "undo") {
+        cancelCard();
+      } else if (r.action === "unclear") {
+        setReplyNote(r.text);
+        say(r.text); // no automatic listening after a misunderstanding: the shopkeeper taps the mic
+      }
+    } catch (e) {
+      setReplyNote(`${e instanceof ApiError ? e.message : "Something went wrong."} Your entry is still waiting.`);
+    } finally {
+      replyBusyRef.current = false;
+      setReplyBusy(false);
+    }
+  }
+
+  inputHandler.current = (text, source) => {
+    if (cardOpenRef.current && cardRef.current) void reply(text, source);
+    else void process(text, source);
+  };
 
   useEffect(() => {
     micPermissionState().then((s) => setPermDenied(s === "denied"));
@@ -115,6 +261,8 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
 
   const listening = speech.status === "listening";
   const processing = phase.kind === "processing";
+  // While listening for an answer, keep showing what was said until new words arrive.
+  const hearingNow = listening && (!cardOpen || !transcript || !!speech.interim);
 
   function toggleMic() {
     if (listening) {
@@ -122,16 +270,20 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
       return;
     }
     stopSpeaking();
-    setTranscript("");
-    setPhase({ kind: "idle" });
+    setReplyNote(null);
+    // An open card or a just-saved entry stays on screen: what is said next answers or follows it.
+    if (!cardOpen && phase.kind !== "saved") {
+      setTranscript("");
+      setPhase({ kind: "idle" });
+    }
     speech.start(lang);
   }
 
   function submitTyped(e: FormEvent) {
     e.preventDefault();
-    if (!typed.trim() || processing) return;
+    if (!typed.trim() || processing || replyBusy) return;
     speech.cancel();
-    process(typed, "text");
+    inputHandler.current(typed, "text");
     setTyped("");
   }
 
@@ -139,36 +291,32 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
     stopSpeaking();
     speech.cancel();
     setTranscript("");
+    setHeard(null);
+    setReplyNote(null);
     setPhase({ kind: "idle" });
   }
 
   function handleSaved(saved: SavedInfo) {
+    speech.cancel();
+    setHeard(null);
+    setReplyNote(null);
+    if (!saved.duplicate) lastSavedRef.current = saved;
     setPhase({ kind: "saved", saved });
     onSaved();
     say(saved.duplicate ? "This entry was already saved." : savedSentence(saved));
   }
 
-  async function undo(saved: SavedInfo) {
-    setUndoing(true);
-    try {
-      await api.void(saved.transaction.id, "Undone right after saving");
-      setPhase({ kind: "saved", saved, undone: true });
-      onSaved();
-      notify("Entry cancelled. The original stays in history, marked as cancelled.");
-    } catch (e) {
-      notify(e instanceof ApiError ? e.message : "Could not undo.");
-    } finally {
-      setUndoing(false);
-    }
-  }
-
   const micLabel = !speech.supported
     ? "Voice input unavailable"
     : listening
-      ? "Listening… tap to stop"
-      : processing
+      ? cardOpen
+        ? "Listening for your answer… tap to stop"
+        : "Listening… tap to stop"
+      : processing || replyBusy
         ? "Understanding…"
-        : "Tap and speak";
+        : cardOpen
+          ? "Tap to answer by voice"
+          : "Tap and speak";
 
   return (
     <div className="voice">
@@ -199,7 +347,7 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
           <button
             className={`mic ${listening ? "listening" : ""} ${processing ? "processing" : ""}`}
             onClick={toggleMic}
-            disabled={!speech.supported || processing}
+            disabled={!speech.supported || processing || replyBusy}
             aria-label={listening ? "Stop listening" : "Start voice input"}
             aria-pressed={listening}
             data-testid="mic"
@@ -251,11 +399,11 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
         {(listening || transcript) && (
           <div className="transcript" aria-live="polite">
             <div className="transcript-label">
-              <span>{listening ? "Hearing" : transcriptSource === "text" ? "You typed" : "You said"}</span>
+              <span>{hearingNow ? (cardOpen ? "Hearing your answer" : "Hearing") : transcriptSource === "text" ? "You typed" : "You said"}</span>
               <span>{language.label}</span>
             </div>
-            <div className={`transcript-text ${listening ? "interim" : ""}`} data-testid="transcript">
-              {listening ? speech.interim || "…" : transcript}
+            <div className={`transcript-text ${hearingNow ? "interim" : ""}`} data-testid="transcript">
+              {hearingNow ? speech.interim || "…" : transcript}
             </div>
           </div>
         )}
@@ -272,17 +420,42 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
           className="input"
           value={typed}
           onChange={(e) => setTyped(e.target.value)}
-          placeholder="Or type: Ramesh took 250 on credit"
+          placeholder={cardOpen ? "Type your answer: yes, cancel, cash, UPI…" : "Or type: Ramesh took 250 on credit"}
           autoComplete="off"
           maxLength={500}
-          disabled={processing}
+          disabled={processing || replyBusy}
         />
-        <button className="btn btn-primary" type="submit" disabled={!typed.trim() || processing} aria-label="Send typed text">
+        <button className="btn btn-primary" type="submit" disabled={!typed.trim() || processing || replyBusy} aria-label="Send typed text">
           <Send size={18} />
         </button>
       </form>
 
       <div ref={resultRef} tabIndex={-1} className="result-region" aria-label="Result">
+      {cardOpen && (
+        <div className="convo" aria-live="polite" data-testid="conversation">
+          {listening ? (
+            <p className="convo-listening">
+              <span className="convo-dot" aria-hidden="true" /> Listening for your answer…
+            </p>
+          ) : replyBusy ? (
+            <p>
+              <Loader2 size={15} className="spin" /> Understanding your answer…
+            </p>
+          ) : (
+            <p className="convo-hint">{speech.supported ? "Answer by voice or typing" : "Type your answer"}: “yes”, “cancel”, “cash”, “UPI”, an amount or a name.</p>
+          )}
+          {heard && (
+            <p className="convo-heard">
+              Heard “{heard.said}” → <b>{heard.understood}</b>
+            </p>
+          )}
+        </div>
+      )}
+      {replyNote && (
+        <div className="alert alert-muted" role="status">
+          <Info size={17} /> <span>{replyNote}</span>
+        </div>
+      )}
       {phase.kind === "processing" && (
         <div className="card card-pad" aria-busy="true" style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <Loader2 size={18} className="spin" /> Understanding “{phase.text}”…
@@ -300,10 +473,10 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
       )}
 
       {phase.kind === "result" && phase.result.kind === "transaction" && (
-        <ConfirmCard key={phase.result.transcript} result={phase.result as TransactionResult} source={phase.source} onSaved={handleSaved} onCancel={reset} />
+        <ConfirmCard key={turn} handleRef={cardRef} result={phase.result as TransactionResult} source={phase.source} onSaved={handleSaved} onCancel={reset} />
       )}
-      {phase.kind === "result" && phase.result.kind !== "transaction" && <AnswerCard result={phase.result} onAsk={(q) => process(q, "text")} />}
-      {phase.kind === "manual" && <ConfirmCard result={null} source="manual" onSaved={handleSaved} onCancel={reset} />}
+      {phase.kind === "result" && phase.result.kind !== "transaction" && phase.result.kind !== "command" && <AnswerCard result={phase.result} onAsk={(q) => process(q, "text")} />}
+      {phase.kind === "manual" && <ConfirmCard handleRef={cardRef} result={null} source="manual" onSaved={handleSaved} onCancel={reset} />}
 
       {phase.kind === "saved" && (
         <section className={`card success ${phase.undone ? "is-undone" : ""}`} aria-live="polite">
