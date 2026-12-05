@@ -79,6 +79,7 @@ class TransactionIn(BaseModel):
     occurred_at: datetime | None = None
     client_request_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     allow_new_customer: bool = False
+    confirm_different_customer: bool = False
 
     def to_input(self) -> ledger.TxnInput:
         return ledger.TxnInput(**self.model_dump())
@@ -127,6 +128,7 @@ class ReplyIn(TextIn):
 
 class CustomerIn(BaseModel):
     name: str = Field(min_length=1, max_length=60)
+    confirm_different: bool = False   # the card warned about a same-sounding customer
 
 
 class VoidIn(BaseModel):
@@ -160,7 +162,7 @@ def customers(conn: sqlite3.Connection = Depends(get_conn)):
 @app.post("/api/customers", status_code=201)
 def create_customer(body: CustomerIn, conn: sqlite3.Connection = Depends(get_conn)):
     """Add a customer with no entries, after the shopkeeper confirmed. Never duplicates a name."""
-    return {"customer": ledger.create_customer(conn, body.name)}
+    return {"customer": ledger.create_customer(conn, body.name, body.confirm_different)}
 
 
 @app.get("/api/customers/{customer_id}")

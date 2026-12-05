@@ -364,7 +364,7 @@ describe("adding a customer by voice", () => {
     say("yes");
     expect(await screen.findByText("Customer added")).toBeInTheDocument();
     expect(urls(calls, "/api/customers")).toHaveLength(1);
-    expect(urls(calls, "/api/customers")[0].body).toEqual({ name: "Ravi" });
+    expect(urls(calls, "/api/customers")[0].body).toEqual({ name: "Ravi", confirm_different: false });
     expect(urls(calls, "/api/interpret/reply")[0].body.pending).toMatchObject({ kind: "customer", customer_name: "Ravi" });
     expect(calls.some((c) => c.url.startsWith("/api/transactions"))).toBe(false);
   });
@@ -410,6 +410,48 @@ describe("adding a customer by voice", () => {
     await userEvent.type(screen.getByRole("textbox", { name: /type an entry/i }), "Add a new customer named Ravi{enter}");
     await userEvent.click(await screen.findByRole("button", { name: "Add Ravi" }));
     expect(await screen.findByText("Already in your khata")).toBeInTheDocument();
+  });
+});
+
+describe("the same person in another script", () => {
+  it("adding ರವಿ when Ravi exists: the card warns, and only that confirmed card says 'different person'", async () => {
+    installRecognition();
+    const SIMILAR = {
+      kind: "customer", status: "ready", customer_name: "ರವಿ", similar_customers: [{ id: 4, name: "Ravi", is_sample: false }],
+      notes: ["You already have Ravi. Add ರವಿ only if this is a different person."],
+      question: "You already have Ravi. Add ರವಿ as a different customer?", transcript: "add new customer ರವಿ",
+    };
+    const calls = mockFetch({ "/api/interpret": SIMILAR, "/api/customers": () => ({ status: 201, json: { customer: { id: 9, name: "ರವಿ", is_sample: false } } }) });
+    render(<Assistant onSaved={() => {}} notify={() => {}} />);
+    await userEvent.type(screen.getByRole("textbox", { name: /type an entry/i }), "add new customer ರವಿ{enter}");
+    expect(await screen.findByText("You already have Ravi. Add ರವಿ as a different customer?")).toBeInTheDocument();
+    expect(urls(calls, "/api/customers")).toHaveLength(0);
+    await userEvent.click(screen.getByRole("button", { name: "Add ರವಿ" }));
+    await screen.findByText("Customer added");
+    expect(urls(calls, "/api/customers")[0].body).toEqual({ name: "ರವಿ", confirm_different: true });
+  });
+
+  it("a new look-alike customer in an entry is saved only with the warning shown", async () => {
+    installRecognition();
+    const draft = { ...READY_CREDIT.draft, customer_name: "Laxmi", customer_id: null, is_new_customer: true,
+      similar_customers: [{ id: 2, name: "Lakshmi", is_sample: false }], current_balance_paise: 0, new_balance_paise: 25000 };
+    const calls = mockFetch({ "/api/interpret": { ...READY_CREDIT, draft }, "/api/transactions/preview": draft, "/api/transactions": SAVE });
+    render(<Assistant onSaved={() => {}} notify={() => {}} />);
+    await userEvent.type(screen.getByRole("textbox", { name: /type an entry/i }), "Laxmi took 250 on credit{enter}");
+    expect(await screen.findByText(/Did you mean/)).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: /confirm & save/i }));
+    await waitFor(() => expect(urls(calls, "/api/transactions")).toHaveLength(1));
+    expect(urls(calls, "/api/transactions")[0].body).toMatchObject({ allow_new_customer: true, confirm_different_customer: true });
+  });
+
+  it("an ordinary entry never sends the 'different person' flag", async () => {
+    installRecognition();
+    const calls = mockFetch({ "/api/interpret": READY_CREDIT, "/api/transactions/preview": READY_CREDIT.draft, "/api/transactions": SAVE });
+    render(<Assistant onSaved={() => {}} notify={() => {}} />);
+    await userEvent.type(screen.getByRole("textbox", { name: /type an entry/i }), "Ramesh took 250 on credit{enter}");
+    await userEvent.click(await screen.findByRole("button", { name: /confirm & save/i }));
+    await waitFor(() => expect(urls(calls, "/api/transactions")).toHaveLength(1));
+    expect(urls(calls, "/api/transactions")[0].body).toMatchObject({ allow_new_customer: false, confirm_different_customer: false });
   });
 });
 

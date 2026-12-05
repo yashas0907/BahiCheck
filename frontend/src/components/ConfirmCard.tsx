@@ -150,6 +150,8 @@ export default function ConfirmCard({ result, source, onSaved, onCancel, handleR
         occurred_at: occurredAt,
         client_request_id: requestId.current,
         allow_new_customer: preview.is_new_customer,
+        // Only when the "Did you mean …?" warning was on the card the shopkeeper confirmed
+        confirm_different_customer: preview.is_new_customer && preview.similar_customers.length > 0,
       });
       onSaved({ transaction: res.transaction, balance: res.customer_balance_paise, duplicate: res.duplicate });
     } catch (e) {

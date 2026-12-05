@@ -197,6 +197,8 @@ export interface SaveBody {
   occurred_at: string | null;
   client_request_id: string;
   allow_new_customer: boolean;
+  /** The card showed a same-sounding customer and the shopkeeper still confirmed a new one. */
+  confirm_different_customer?: boolean;
 }
 
 export const api = {
@@ -212,10 +214,10 @@ export const api = {
     request<InterpretResult>("/api/interpret", { method: "POST", body: JSON.stringify({ text, language }) }),
   reply: (text: string, pending: Pending) =>
     request<ReplyResult>("/api/interpret/reply", { method: "POST", body: JSON.stringify({ text, pending }) }),
-  createCustomer: (name: string) =>
+  createCustomer: (name: string, confirmDifferent = false) =>
     request<{ customer: { id: number; name: string; is_sample: boolean } }>("/api/customers", {
       method: "POST",
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, confirm_different: confirmDifferent }),
     }),
   preview: (body: Omit<SaveBody, "source" | "transcript" | "client_request_id" | "allow_new_customer">) =>
     request<Draft>("/api/transactions/preview", { method: "POST", body: JSON.stringify(body) }),

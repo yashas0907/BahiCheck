@@ -89,16 +89,13 @@ def similar_customers(conn: sqlite3.Connection, name: str, limit: int = 3) -> li
     except LedgerError:
         return []
     customers = all_customers(conn)
+    # The same-sounding name in either script (ರಮೇಶ್ / Ramesh, Laxmi / Lakshmi) comes first: it is
+    # the likely same person (likely_same_customers). Only ever shown; customers are never merged.
+    out = likely_same_customers(conn, name)[:limit]
     keys = {c["name"].casefold(): c for c in customers}
-    matches = difflib.get_close_matches(key, list(keys), n=limit, cutoff=0.8)
-    out = [keys[m] for m in matches if m != key]
-    # The same-sounding name in either script (ರಮೇಶ್ / Ramesh, Laxmi / Lakshmi). Only ever a
-    # suggestion shown to the shopkeeper; two customers are never merged.
-    pk = phonetic_key(name)
-    for c in customers:
-        if len(out) < limit and c not in out and c["name"].casefold() != key and len(pk) >= 3 \
-                and phonetic_key(c["name"]) == pk:
-            out.append(c)
+    for m in difflib.get_close_matches(key, list(keys), n=limit, cutoff=0.8):
+        if len(out) < limit and m != key and keys[m] not in out:
+            out.append(keys[m])
     # "Ramesh Kumar" when "Ramesh" is saved (or the other way round)
     words = set(key.split())
     for c in customers:
@@ -107,6 +104,32 @@ def similar_customers(conn: sqlite3.Connection, name: str, limit: int = 3) -> li
                 and (len(words) > 1 or len(other) > 1):
             out.append(c)
     return out
+
+
+def likely_same_customers(conn: sqlite3.Connection, name: str) -> list[dict]:
+    """Saved customers whose name sounds the same as `name`, in either script: ರವಿ / Ravi / Raavi,
+    ಲಕ್ಷ್ಮಿ / Lakshmi / Laxmi. Adding one of these as a new customer needs an explicit
+    "this is a different person" from the shopkeeper."""
+    try:
+        key = name_key(name)
+    except LedgerError:
+        return []
+    pk = phonetic_key(name)
+    if len(pk) < 3:
+        return []
+    return [c for c in all_customers(conn)
+            if c["name"].casefold() != key and phonetic_key(c["name"]) == pk]
+
+
+def _check_not_same_person(conn: sqlite3.Connection, name: str, confirmed_different: bool) -> None:
+    if confirmed_different:
+        return
+    same = likely_same_customers(conn, name)
+    if same:
+        others = " or ".join(c["name"] for c in same)
+        raise LedgerError(f"{name} sounds like {others}, who is already in your khata. Confirm that "
+                          f"{name} is a different person before adding.", "similar_customer", 409,
+                          {"similar_customers": same})
 
 
 def _create_customer(conn: sqlite3.Connection, name: str, is_sample: bool = False) -> dict:
@@ -118,11 +141,12 @@ def _create_customer(conn: sqlite3.Connection, name: str, is_sample: bool = Fals
     return {"id": cur.lastrowid, "name": display, "is_sample": is_sample}
 
 
-def create_customer(conn: sqlite3.Connection, name: str) -> dict:
+def create_customer(conn: sqlite3.Connection, name: str, confirm_different: bool = False) -> dict:
     """Add a customer with no entries (no zero-value transaction is ever written).
 
     An existing customer with the same name is never duplicated: that is a 409 carrying the
-    existing customer, so a repeated "yes" is harmless.
+    existing customer, so a repeated "yes" is harmless. A same-sounding name in either script
+    (ರವಿ when Ravi exists) is a 409 too, unless the shopkeeper confirmed a different person.
     """
     display = clean_name(name)
     with write_tx(conn):
@@ -130,6 +154,7 @@ def create_customer(conn: sqlite3.Connection, name: str) -> dict:
         if existing:
             raise LedgerError(f"{existing['name']} is already in your khata.", "customer_exists", 409,
                               {"customer": existing})
+        _check_not_same_person(conn, display, confirm_different)
         return _create_customer(conn, display)
 
 
@@ -158,6 +183,7 @@ class TxnInput:
     occurred_at: datetime | None = None
     client_request_id: str | None = None
     allow_new_customer: bool = False
+    confirm_different_customer: bool = False   # a same-sounding customer exists; shopkeeper said "different"
     is_sample: bool = False
 
 
@@ -320,6 +346,7 @@ def create_transaction(conn: sqlite3.Connection, t: TxnInput) -> tuple[dict, boo
                     404,
                     {"similar_customers": similar_customers(conn, t.customer_name)},
                 )
+            _check_not_same_person(conn, t.customer_name, t.confirm_different_customer)
             customer = _create_customer(conn, t.customer_name, is_sample=t.is_sample)
         now_ts = to_ts(now_utc())
         cur = conn.execute(

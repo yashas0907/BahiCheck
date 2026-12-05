@@ -30,7 +30,8 @@ export default function CustomerCard({ result, onAdded, onCancel, handleRef }: P
     setSaving(true);
     setError(null);
     try {
-      const res = await api.createCustomer(name);
+      // Only when this card showed the "You already have …" warning before the yes
+      const res = await api.createCustomer(name, result.similar_customers.length > 0);
       onAdded({ id: res.customer.id, name: res.customer.name, created: true });
     } catch (e) {
       // Already added (a repeated "yes", or added elsewhere): never a second customer.
