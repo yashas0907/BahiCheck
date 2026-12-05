@@ -49,7 +49,7 @@ flowchart TD
 | `frontend/src/main.tsx`, `App.tsx` | Shell, side nav (desktop) and bottom nav (mobile). Bumps a `version` counter after writes so views refetch. |
 | `src/lib/nav.ts` | **Hash routing**: `#/home`, `#/speak`, `#/speak/type`, `#/khata`, `#/khata/{customerId}`, `#/history`. An unknown hash falls back to `home`. No router library is used. |
 | `src/views/Dashboard.tsx` | Today's totals, outstanding, debtors, recent entries; sample/empty reset buttons |
-| `src/views/Assistant.tsx` | Mic / text input, the conversation state machine (`phase`), spoken prompts, undo of the session's last entry |
+| `src/views/Assistant.tsx` | Mic / text input, the conversation state machine (`phase`), spoken prompts, undo of the last entry saved on this screen |
 | `src/views/Customers.tsx` | Khata list, and one customer's ledger with a running balance |
 | `src/views/Transactions.tsx` | History by period, cancel (void) an entry |
 | `src/components/ConfirmCard.tsx` | Editable transaction card: preview, missing fields, chips, date row, Confirm & save |
@@ -73,13 +73,13 @@ All routes are in `backend/app/main.py`. Each request opens its own SQLite conne
 | GET | `/api/health` | no | `SELECT 1`, then returns status, version and IST time |
 | GET | `/api/dashboard` | no | Today's totals, outstanding, debtors, recent entries |
 | GET | `/api/customers` | no | Customers with balances and the total outstanding |
-| POST | `/api/customers` | **yes** | Adds a customer with **no** transaction. Returns 409 `customer_exists` for a same-name customer. |
+| POST | `/api/customers` | **yes** | Adds a customer with **no** transaction. 409 `customer_exists` for the same name; 409 `similar_customer` for a same-sounding name in either script unless `confirm_different: true`. |
 | GET | `/api/customers/{id}` | no | One customer's entries with a running balance |
 | GET | `/api/transactions?period=&type=` | no | History and period totals (today/yesterday/week/month/all) |
 | POST | `/api/interpret` | no | Transcript → transaction draft, customer card, answer, command or "not understood" |
 | POST | `/api/interpret/reply` | no | Answer to the open card → `update` / `confirm` / `cancel` / `undo` / `unclear` |
 | POST | `/api/transactions/preview` | no | Validates an edited draft and returns the balance before/after, warnings, likely duplicate |
-| POST | `/api/transactions` | **yes** | Saves a confirmed entry, idempotent on `client_request_id` |
+| POST | `/api/transactions` | **yes** | Saves a confirmed entry, idempotent on `client_request_id`. A new same-sounding customer needs `confirm_different_customer: true`. |
 | POST | `/api/transactions/{id}/void` | **yes** | Cancels an entry by appending a reversal row |
 | POST | `/api/demo/reset` | **yes** | `sample`: wipes and reloads sample data. `empty`: wipes everything. **Unauthenticated** (see §15). |
 | GET | `/api/docs` | no | Swagger UI |
@@ -98,7 +98,7 @@ Errors from `ledger.LedgerError` become JSON `{error, message, ...}` with the ri
    - `update` returns a fresh card.
    - `confirm` triggers the card's `trySave()`.
    - `cancel` discards the card.
-   - `undo` voids the last entry saved in *this* page session.
+   - `undo` voids the last entry saved on the Speak screen since it was opened (§11).
    - `unclear` keeps the card and repeats the question.
 4. **Speaking back.** `speechSynthesis` speaks the question or the confirmation sentence: for
    example "Add 250 rupees to Ramesh's outstanding balance?", with "Dated Thursday 3 December."
@@ -117,14 +117,17 @@ Source: `parser.py`, `dates.py`, `translit.py`, `queries.py`, `conversation.py`.
   (credit/udhaar/baaki/saala/ಉದ್ರಿ…, repayment/wapas/kotru…, sale/bikri…), the method (cash,
   UPI/GPay/PhonePe…) and the question intents.
 - **Amounts.** Digits, Indian grouping (`1,50,000`), `₹99.50`, `1.5k`, English number words,
-  dedh/dhai sau, hazaar/saavira. More than one candidate amount → the app asks. Quantities
-  ("2 kg") are ignored.
+  dedh/dhai sau, Hindi number words, Kannada number words in both scripts (including joining
+  forms such as ಇನ್ನೂರ ಐವತ್ತು, 11–99 as one word such as ಇಪ್ಪತ್ತೈದು, and colloquial ಏಳ್ನೂರ). An
+  unknown word containing a Kannada number part (ನೂರ, ಸಾವಿರ, ವತ್ತ) makes the amount "ask", never
+  a partial read. More than one candidate amount → the app asks. Quantities ("2 kg") are ignored.
 - **Names.** Matched against existing customers first.
   - **Kannada-script names** (ರಮೇಶ್) are transliterated and compared by phonetic key with Latin
     names (Ramesh).
   - **A cross-script match** is shown on the card, never applied silently.
-  - **Similar Latin names** (Rmesh/Ramesh, Laxmi/Lakshmi, "Ramesh Kumar"/"Ramesh") are
-    *suggested*, never merged.
+  - **Similar Latin names** (Rmesh/Ramesh, Laxmi/Lakshmi) are *suggested*, never merged. A longer
+    name containing a saved one ("Ramesh Kumar") is asked about: "Which customer — Ramesh or
+    Ramesh Kumar?".
 - **Dates (`dates.py`).**
   - **Understood:** today/yesterday (aaj, ninne, ನಿನ್ನೆ), day before yesterday (monne, ಮೊನ್ನೆ),
     "N days ago", weekdays in English/Hindi/Kannada (most recent past one), and calendar dates
@@ -184,7 +187,8 @@ Source: `parser.py`, `dates.py`, `translit.py`, `queries.py`, `conversation.py`.
    - Same request → return the saved entry (`duplicate: true`, HTTP 200).
    - Different content → 409 `conflict`.
 4. An unknown customer without `allow_new_customer` → 404 `customer_not_found`, and nothing is
-   written.
+   written. A new customer that sounds like a saved one (ರವಿ / Ravi) without
+   `confirm_different_customer` → 409 `similar_customer`, and nothing is written.
 5. Otherwise create the customer if needed, insert the transaction and `COMMIT`.
 
 `POST /api/customers` → `ledger.create_customer`: one `customers` row and **no transaction row**.
@@ -213,8 +217,11 @@ VIEW active_transactions = rows that are not a reversal and have not been revers
   feature needed no schema change because `occurred_at` already existed.
 
 `name_key` is the case-folded display name. Two different scripts ("Ravi" and "ರವಿ") give
-different keys, so the database does **not** stop that pair. The app warns about it on the card
-but cannot block it.
+different keys, so the database UNIQUE constraint does **not** stop that pair. The ledger does:
+`ledger.likely_same_customers` compares phonetic keys (`translit.phonetic_key`) across scripts and
+spellings, and `create_customer` / `create_transaction` refuse a same-sounding new customer with
+409 `similar_customer` unless the request carries `confirm_different` /
+`confirm_different_customer`. The cards set that flag only when their warning was on screen.
 
 ## 9. Exact database path and configuration
 
@@ -251,9 +258,13 @@ FROM active_transactions WHERE customer_id = ?
   to the original, plus a `void_reason`. The original row is never updated or deleted.
   - A reversal cannot itself be reversed.
   - A second void → 409 `already_voided`.
-- **Voice "undo".** Applies only to the entry saved in the current page session
-  (`lastSavedRef`). If a customer was added after that entry, undo does not reach back past it.
-  Older entries are cancelled from History.
+- **Voice "undo".** Applies only to the last entry saved on the Speak screen since it was
+  opened (`lastSavedRef`; the screen remounts when you navigate away). If a customer was added
+  after that entry, undo does not reach back past it. With nothing to undo it says: "Undo only
+  cancels the last entry saved on this screen, and there is none. To cancel an older entry, open
+  History." This scope is deliberate: undo never reverses an older entry by mistake. Voice undo
+  takes effect at once (no "are you sure"); a wrong undo is visible in History and the entry
+  can be said again.
 - **Demo reset is the only path that deletes rows** (`seed.clear_all`).
 
 ## 12. Docker persistence and volumes
@@ -343,10 +354,14 @@ No secrets or API keys exist or are needed. `.env.example` contains only the def
 
 ```bash
 docker compose up --build                                   # one container on :8000
-# local
-cd backend && python -m venv .venv && .venv/Scripts/activate && pip install -r requirements-dev.txt
-uvicorn app.main:app --port 8000                            # API + frontend/dist if built
-cd frontend && npm install && npm run dev                   # :5173, proxies /api
+```
+
+Local, Windows PowerShell (macOS/Linux: `python3 -m venv .venv` and `source .venv/bin/activate`):
+
+```powershell
+cd backend; py -3.12 -m venv .venv; .venv\Scripts\Activate.ps1; pip install -r requirements-dev.txt
+uvicorn app.main:app --port 8000          # API, plus frontend/dist if it has been built
+cd ..\frontend; npm install; npm run dev  # :5173, proxies /api to :8000
 ```
 
 The Docker image uses Python 3.12 (`python:3.12-slim`) and Node 24 for the build. Local
@@ -362,6 +377,9 @@ Kannada text prints correctly in test output.
   - The conversation reply engine
   - The customer lifecycle (`test_customer_lifecycle.py`)
   - Dates (`test_dates.py`)
+  - Cross-script customers (`test_cross_script_customers.py`)
+  - Language parity: the same entry in every language gives the same money (`test_language_parity.py`)
+  - Financial integrity checked against the SQLite rows (`test_financial_integrity.py`)
   - API and idempotency
   - Persistence across reconnects
 - **Frontend (Vitest + Testing Library, jsdom).** Speech recognition and synthesis are

@@ -26,7 +26,9 @@ docker compose up
 
 Open **http://localhost:8000**. No `.env`, API keys, or extra services are needed.
 The first build takes a few minutes (Node + Python images); later starts are fast.
-To rebuild after code changes: `docker compose up --build`.
+To rebuild after code changes: `docker compose up --build` (always use `--build` after pulling new code: plain `up` reuses an older image if one exists).
+
+Demo-day instructions, the verified demo sequence and claims to avoid: **[docs/FINAL_DEMO_READINESS.md](docs/FINAL_DEMO_READINESS.md)**.
 
 The app starts with **clearly-labelled sample data** (customers Ramesh, Suresh, Lakshmi, Anil,
 each entry tagged *Sample*). Use **"Start with an empty khata"** on the dashboard to wipe it and
@@ -95,7 +97,7 @@ CORS or proxy configuration to get wrong.
 - A **new customer is only created** when the confirmation card showed "new customer" and the shopkeeper confirmed. Close name matches ("Rameshh" → "Ramesh") are suggested.
 - Times stored as UTC epoch seconds; "today"/"yesterday" use **India Standard Time** (UTC+05:30).
 - A payment from a customer who is not in the khata, who owes nothing, or who pays more than they owe is **asked about**, never saved as heard. An advance (negative balance) only happens when the shopkeeper explicitly picks the larger amount or *Repayment*.
-- **Adding a customer writes no transaction** (no ₹0 entries). A same-name customer is never created twice (409); look-alike names (Rmesh/Ramesh, Laxmi/Lakshmi, ರಮೇಶ್/Ramesh) are suggested, never merged.
+- **Adding a customer writes no transaction** (no ₹0 entries). A same-name customer is never created twice (409). A **same-sounding** name in either script (ರವಿ when Ravi exists, Laxmi when Lakshmi exists) is refused by the server (409 `similar_customer`) unless the card showed the warning and the shopkeeper still confirmed a different person. Other look-alikes (Rmesh/Ramesh) are suggested. Customers are never merged.
 - An entry's date (`occurred_at`) is what was said; `created_at` is when it was saved. Past dates are stored at 12:00 IST. Future dates and dates over a year old are refused.
 
 ### API
@@ -107,7 +109,7 @@ CORS or proxy configuration to get wrong.
 | GET | `/api/customers` | Customers with balances |
 | GET | `/api/customers/{id}` | Customer ledger with running balance |
 | GET | `/api/transactions?period=today\|yesterday\|week\|month\|all&type=` | History + period totals |
-| POST | `/api/customers` | Add a customer with no entries (409 if the name exists) |
+| POST | `/api/customers` | Add a customer with no entries (409 if the name exists, or a same-sounding one exists and `confirm_different` is not set) |
 | POST | `/api/interpret` | Transcript → draft transaction, customer card **or** computed answer (never writes) |
 | POST | `/api/interpret/reply` | An answer to the open card → update / confirm / cancel / undo / unclear (never writes) |
 | POST | `/api/transactions/preview` | Validate an edited draft, show balance change (never writes) |
@@ -133,11 +135,11 @@ Full detail, with what was verified and what was not: **[docs/ARCHITECTURE_AND_D
 
 The parser (`backend/app/parser.py`) is rule-based and deterministic:
 
-- **Amount:** digits (`250`, `1,500`, `1,50,000`, `₹99.50`, `1.5k`), English number words ("two hundred and fifty"), *dedh/dhai sau*, *hazaar/saavira*, Kannada/Devanagari digits. Quantities like "2 kg" or "3 packets" are ignored. **If more than one candidate amount is heard, BahiCheck asks** instead of choosing.
+- **Amount:** digits (`250`, `1,500`, `1,50,000`, `₹99.50`, `1.5k`), English number words ("two hundred and fifty"), *dedh/dhai sau*, Hindi number words (*paanch sau*, *do hazaar*), Kannada number words in Latin or Kannada script (*innoora aivattu*, ಇನ್ನೂರ ಐವತ್ತು, ಇಪ್ಪತ್ತೈದು, ಎರಡೂವರೆ ಸಾವಿರ), Kannada/Devanagari digits. An unrecognised word that contains a Kannada number part makes BahiCheck ask for the amount rather than read part of it. Quantities like "2 kg" or "3 packets" are ignored. **If more than one candidate amount is heard, BahiCheck asks** instead of choosing.
 - **Type:** repayment words (*repaid, returned, paid back, wapas, jama, kotta…*) → repayment; udhaar words (*credit, udhaar, baaki, khata, haaku, udri…*) → udhaar; sale words → sale. A bare "Suresh paid 500 via UPI" becomes a **repayment if Suresh owes money, otherwise a sale** — and the card says which rule was applied so the shopkeeper can change it.
 - **Method:** cash / UPI (GPay, PhonePe, Paytm, QR…). Asked for if missing or contradictory.
 - **Customer:** matched against existing customers first (case-insensitive, handles "Ramesh's", "Ramesh ge", ರಮೇಶ್‌ಗೆ), then by sentence position ("X took…", "from X").
-- **Limits:** one entry per sentence; complex sentences ("Ramesh and Suresh each took 100") are not split; homonyms of names and items can confuse it; when a known name is a prefix of a longer spoken name ("Ramesh Kumar") the known customer is proposed — the confirmation card makes this visible and editable.
+- **Limits:** one entry per sentence; complex sentences ("Ramesh and Suresh each took 100") are not split; homonyms of names and items can confuse it; a longer spoken name that contains a saved one ("Ramesh Kumar" when Ramesh is saved) is asked about: "Which customer — Ramesh or Ramesh Kumar?".
 
 ---
 
@@ -173,11 +175,12 @@ Status on branch `phase1-financial-accuracy` (5 Dec 2026):
 
 | Check | Result |
 |---|---|
-| Backend `pytest` | **442 passed** |
-| Frontend `vitest` | **56 passed** (speech is simulated) |
+| Backend `pytest` | **552 passed** on Python 3.14 and on Python 3.12 (the Docker version) |
+| Frontend `vitest` | **59 passed** (speech is simulated) |
 | `tsc -b`, `vite build` | clean |
-| API run against a throwaway database (health, customers, unknown/zero/over payments, dates, idempotent save, void) | 16/16 checks passed; data and voids survived a server restart, sample data not reseeded |
-| Browser, typed input, desktop and 375 px | customer card → yes → ₹0 khata; "last week" → *Date needed* → "3 December" → saved as 3 Dec 12:00 IST; overpayment asked; unknown payer asked; no horizontal overflow; no console errors from the app |
+| Docker | image built from scratch (`--no-cache --pull`), healthy, Python 3.12.16, non-root; 18/18 API checks; data survived `restart` and `down`/`up` on the named volume |
+| API run against a throwaway database | 18/18 checks (health, customers, cross-script duplicate refused, Kannada number words, unknown/zero/over payments, dates, idempotent save, void); data survived a server restart |
+| Browser, typed input, 375 / 390 / 768 / 1024 / 1440 px | every screen and card (confirm, customer, overpayment, date needed, date picker, unknown payer, look-alike): no horizontal overflow, no clipped text, no overlapping controls, no app console errors |
 | Real microphone | **Not tested in this phase.** Use [docs/VOICE_TEST_CHECKLIST.md](docs/VOICE_TEST_CHECKLIST.md) |
 
 ## Configuration
@@ -198,8 +201,8 @@ Data lives in the `bahicheck-data` Docker volume and survives `docker compose do
 - **Prototype: single shop, no login.** Anyone who can reach the port can read and change the ledger, and `POST /api/demo/reset` wipes it in one request. Run it on a trusted machine/network only.
 - **No backups or export.** With Docker the named volume is the only copy; on the Render free plan nothing persists across restarts.
 - Voice recognition quality depends on the browser's speech service; Kannada support is beta and has not been measured with real Kannada speakers. Replies are spoken in English.
-- A name said in Kannada script is saved in Kannada script (ರವಿ). It is a different customer from "Ravi" as far as the database is concerned; the card warns about the look-alike but cannot prevent it if the shopkeeper confirms.
-- Voice "undo" only reaches the entry saved in the current page session; older entries are cancelled from History.
+- A name said in Kannada script is saved in Kannada script (ರವಿ). If "Ravi" already exists, BahiCheck matches an entry to Ravi (with a note) and refuses to add ರವಿ as a new customer unless the shopkeeper confirms a different person; it cannot tell two real people with the same name apart.
+- Voice "undo" only cancels the last entry saved on the Speak screen since it was opened (leaving the screen resets it), and says so. Older entries are cancelled from History. This is deliberate: "undo" never reaches an older entry by mistake.
 - One entry per sentence; "Ramesh and Suresh each took 100" is not split.
 - No OCR/handwritten ledger reconciliation, SMS reminders, or multi-device sync.
 
