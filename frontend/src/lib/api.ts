@@ -72,6 +72,8 @@ export interface Draft {
   current_balance_paise: number | null;
   new_balance_paise: number | null;
   warnings: string[];
+  /** An identical entry saved a few minutes ago: probably the same sentence said twice. */
+  possible_duplicate?: { id: number; minutes_ago: number } | null;
 }
 
 export interface TransactionResult {

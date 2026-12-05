@@ -136,7 +136,10 @@ export default function ConfirmCard({ result, source, onSaved, onCancel }: Props
   }
 
   const status = f.type === "credit" ? "Not yet paid" : f.type ? `Paid · ${f.method && f.method !== "credit" ? METHOD_LABEL[f.method] : "?"}` : "—";
-  const question = complete
+  const repeat = complete && preview?.possible_duplicate ? preview.possible_duplicate : null;
+  const question = repeat
+    ? "This looks like a repeat. Save it again as a separate entry?"
+    : complete
     ? confirmQuestion({ type: f.type, method: f.method, amount_paise: amountPaise, customer: f.customer })
     : result?.question && result.status === "needs_clarification" && missing.length
       ? result.question
@@ -319,7 +322,7 @@ export default function ConfirmCard({ result, source, onSaved, onCancel }: Props
         <div className="actions">
           <button className="btn btn-primary btn-block" onClick={save} disabled={!complete || !preview || saving}>
             {saving ? <Loader2 size={18} className="spin" /> : <Check size={18} />}
-            {saving ? "Saving…" : "Confirm & save"}
+            {saving ? "Saving…" : repeat ? "Save again as new entry" : "Confirm & save"}
           </button>
           <div className="actions-row actions-quiet">
             {editing ? (

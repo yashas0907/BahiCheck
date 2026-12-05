@@ -122,6 +122,49 @@ describe("Assistant", () => {
     expect(await screen.findByText(/Microphone access is blocked/)).toBeInTheDocument();
   });
 
+  it("warns about a likely repeat but still lets the shopkeeper save it deliberately", async () => {
+    const warning = "This looks like a repeat: the same ₹250 udhaar for Ramesh was saved 2 minutes ago (entry #41). Save it again only if it is a separate entry.";
+    const REPEAT = { ...READY, draft: { ...READY.draft, warnings: [warning], possible_duplicate: { id: 41, minutes_ago: 2 } } };
+    const calls = mockFetch({
+      "/api/interpret": REPEAT,
+      "/api/transactions": () => ({ status: 201, json: { transaction: savedTxn, duplicate: false, customer_balance_paise: 105000 } }),
+    });
+    render(<Assistant onSaved={() => {}} notify={() => {}} />);
+    await userEvent.type(screen.getByLabelText(/type an entry or question/i), "Ramesh took 250 rupees on credit{enter}");
+    expect(await screen.findByText(warning)).toBeInTheDocument();
+    expect(screen.getByText("This looks like a repeat. Save it again as a separate entry?")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /confirm & save/i })).not.toBeInTheDocument();
+    expect(calls.some((c) => c.url === "/api/transactions")).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: /save again as new entry/i }));
+    expect(await screen.findByText("Saved to khata")).toBeInTheDocument();
+    expect(calls.filter((c) => c.url === "/api/transactions")).toHaveLength(1);
+  });
+
+  it("money given by the shop: asks for the entry type and cannot be saved until chosen", async () => {
+    const note = "It sounded like you gave money to the customer. That is not a repayment. If it was a loan, choose Udhaar.";
+    const GAVE = {
+      ...READY,
+      status: "needs_clarification",
+      transcript: "I gave Ramesh 200 rupees",
+      draft: { ...READY.draft, type: null, method: null, amount_paise: 20000, current_balance_paise: null, new_balance_paise: null },
+      missing: ["type"],
+      notes: [note],
+      question: "Is this udhaar (credit), a repayment, or a cash/UPI sale?",
+    };
+    const calls = mockFetch({
+      "/api/interpret": GAVE,
+      "/api/transactions/preview": { ...READY.draft, amount_paise: 20000, current_balance_paise: 55000, new_balance_paise: 75000 },
+    });
+    render(<Assistant onSaved={() => {}} notify={() => {}} />);
+    await userEvent.type(screen.getByLabelText(/type an entry or question/i), "I gave Ramesh 200 rupees{enter}");
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /confirm & save/i })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Udhaar" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /confirm & save/i })).toBeEnabled());
+    expect(calls.find((c) => c.url === "/api/transactions/preview")?.body).toMatchObject({ type: "credit", amount_paise: 20000, customer_name: "Ramesh" });
+    expect(calls.some((c) => c.url === "/api/transactions")).toBe(false);
+  });
+
   it("answers questions with the server's computed answer", async () => {
     mockFetch({ "/api/interpret": { kind: "answer", intent: "customer_balance", text: "Ramesh owes you ₹550.", customer: { id: 1, name: "Ramesh", balance_paise: 55000 } } });
     render(<Assistant onSaved={() => {}} notify={() => {}} />);

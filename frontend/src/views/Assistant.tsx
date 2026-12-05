@@ -84,7 +84,8 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
         if (result.kind === "answer" || result.kind === "not_understood") say(result.text);
         else if (result.status === "ready") {
           const d = result.draft;
-          say(confirmQuestion({ type: d.type, method: d.method, amount_paise: d.amount_paise, customer: d.customer_name ?? "" }));
+          if (d.possible_duplicate) say("This looks like a repeat of an entry saved a moment ago. Save it again only if it is a separate entry.");
+          else say(confirmQuestion({ type: d.type, method: d.method, amount_paise: d.amount_paise, customer: d.customer_name ?? "" }));
         } else say(result.question);
       } catch (e) {
         setPhase({ kind: "failed", message: e instanceof ApiError ? e.message : "Something went wrong.", text: clean, source });
