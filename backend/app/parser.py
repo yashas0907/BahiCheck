@@ -16,6 +16,8 @@ import unicodedata
 from dataclasses import dataclass, field
 from decimal import Decimal
 
+from .translit import phonetic_key, same_script
+
 _DIGITS = str.maketrans("೦೧೨೩೪೫೬೭೮೯"
                         "०१२३४५६७८९",
                         "01234567890123456789")
@@ -42,18 +44,47 @@ NUMBER_WORDS = {
     "seventy": 70, "eighty": 80, "ninety": 90,
     # Hinglish fractions used before sau/hazaar ("dhai sau" = 250)
     "dedh": Decimal("1.5"), "dhai": Decimal("2.5"), "dhaai": Decimal("2.5"),
+    # Hindi (romanised)
+    "ek": 1, "teen": 3, "char": 4, "chaar": 4, "paanch": 5, "panch": 5, "chhe": 6, "chhah": 6,
+    "saat": 7, "aath": 8, "nau": 9, "das": 10, "gyarah": 11, "barah": 12, "pandrah": 15,
+    "bees": 20, "pachees": 25, "pachchis": 25, "tees": 30, "chalis": 40, "chaalis": 40,
+    "pachas": 50, "pachaas": 50, "sattar": 70, "pachattar": 75, "assi": 80, "nabbe": 90,
+    # Kannada (romanised)
+    "ondu": 1, "eradu": 2, "mooru": 3, "nalku": 4, "naalku": 4, "aidu": 5, "aaru": 6, "elu": 7,
+    "entu": 8, "ombattu": 9, "hattu": 10, "ippattu": 20, "muvattu": 30, "moovattu": 30,
+    "nalavattu": 40, "nalvattu": 40, "aivattu": 50, "ayvattu": 50, "aravattu": 60,
+    "eppattu": 70, "embattu": 80, "tombattu": 90,
+    "innooru": 200, "munnooru": 300, "naanooru": 400, "nanooru": 400, "ainooru": 500,
+    "aidunooru": 500, "aarnooru": 600, "elnooru": 700, "entunooru": 800, "ombainooru": 900,
+    # Kannada script
+    "ಒಂದು": 1, "ಎರಡು": 2, "ಮೂರು": 3, "ನಾಲ್ಕು": 4, "ಐದು": 5, "ಹತ್ತು": 10, "ಇಪ್ಪತ್ತು": 20,
+    "ಐವತ್ತು": 50, "ಇನ್ನೂರು": 200, "ಮುನ್ನೂರು": 300, "ಐನೂರು": 500,
 }
+# Words that are numbers only next to another number: "do sau" = 200, but "de do" = "give".
+CONTEXT_NUMBER_WORDS = {"do": 2}
+# "saadhe teen sau" = 350: adds a half to the number that follows
+HALF_MORE_WORDS = {"saadhe", "saade", "sadhe", "sade"}
+# Words that make any amount approximate: never record those without asking.
+UNCERTAIN_AMOUNT_WORDS = {
+    "about", "around", "approx", "approximately", "roughly", "nearly", "almost", "lagbhag",
+    "takriban", "sumaru", "andaaju", "paune", "sava", "savva", "kuch", "something",
+}
+NEGATIVE_WORDS = {"minus", "negative", "maainas"}
 SCALES = {
-    "hundred": 100, "sau": 100, "nooru": 100,
+    "hundred": 100, "sau": 100, "nooru": 100, "ನೂರು": 100,
     "thousand": 1000, "hazaar": 1000, "hazar": 1000, "hajar": 1000, "saavira": 1000,
+    "saavirada": 1000, "ಸಾವಿರ": 1000, "ಸಾವಿರದ": 1000,
     "lakh": 100000, "lakhs": 100000, "lac": 100000, "lacs": 100000,
 }
+# A scale word with no number before it ("sau rupaye") means one of it, but only when the
+# word before it is clearly not a number we failed to understand.
+ONE_WORDS = {"a", "one", "ek", "ondu"}
 
 REPAYMENT_WORDS = {
     "repayment", "repaid", "repay", "repays", "returned", "settled", "cleared", "jama", "jamaa",
     "wapas", "vapas", "vaapas", "waapas", "chukaya", "chukaye", "lautaya", "lautaye",
     "kotta", "kottaru", "kottidaru", "kottidane", "kottidale", "kottiddare", "teerisida",
-    "teerisidaru", "tirisida", "ವಾಪಸ್", "ಕೊಟ್ಟ",
+    "teerisidaru", "tirisida", "kottiddane", "kottiddale", "kottidru", "ವಾಪಸ್", "ಕೊಟ್ಟ",
     "ಕೊಟ್ಟರು", "ಕೊಟ್ಟಿದ್ದಾರೆ",
     "ಕೊಟ್ಟಿದ್ದಾನೆ", "ಜಮಾ",
     "ತೀರಿಸಿದ", "वापस",
@@ -77,7 +108,22 @@ PAID_WORDS = {"paid", "pays", "pay", "payment", "credited", "sent", "transferred
               "gave", "given", "diya", "diye", "bheja", "bheje", "mila", "kottu", "ಕೊಟ್ಟು"}
 ENGLISH_PAID = {"paid", "pays", "payment", "credited", "transferred"}
 TOOK_WORDS = {"took", "taken", "takes", "liya", "liye", "le", "tagondu", "tagondru", "tagondidare",
-              "ತಗೊಂಡ"}
+              "tagondiddare", "tagondidane", "tagondiddane", "tagondidale", "ತಗೊಂಡ", "ತಗೊಂಡರು",
+              "ತಗೊಂಡಿದ್ದಾರೆ"}
+# Money going from the shop to the customer ("I gave Ramesh 200", "Ramesh ko 200 diya",
+# "Ramesh ge 200 kotte"): a loan, a refund or change. Never a repayment.
+GIVE_VERBS = {"gave", "given", "give", "paid", "pay", "sent", "transferred", "lent", "loaned",
+              "diya", "diye", "de", "dediya", "bheja", "bheje", "kotte", "kottidini", "kottini",
+              "kottidivi", "kotta", "kottu", "ಕೊಟ್ಟೆ", "ಕೊಟ್ಟಿದ್ದೀನಿ", "ಕೊಟ್ಟ", "ಕೊಟ್ಟು"}
+SHOP_SUBJECTS = {"i", "we", "maine", "humne", "main", "naanu", "naan", "nanu", "naavu", "ನಾನು",
+                 "ನಾವು", "मैंने"}
+# First-person Kannada verb forms already say "I gave".
+SHOP_GAVE_VERBS = {"kotte", "kottidini", "kottini", "kottidivi", "lent", "loaned", "ಕೊಟ್ಟೆ",
+                   "ಕೊಟ್ಟಿದ್ದೀನಿ"}
+RECIPIENT_MARKERS = {"ko", "ge", "ಗೆ"}
+NEGATION_WORDS = {"not", "never", "didn't", "didnt", "doesn't", "doesnt", "hasn't", "hasnt",
+                  "haven't", "havent", "don't", "dont", "won't", "wont", "nahi", "nahin", "nai",
+                  "illa", "illla", "ಇಲ್ಲ", "नहीं", "नही"}
 UPI_WORDS = {"upi", "gpay", "googlepay", "phonepe", "paytm", "bhim", "online", "qr", "scan", "scanner",
              "ಯುಪಿಐ", "यूपीआई"}
 UPI_PHRASES = ("google pay", "phone pe", "g pay", "u p i")
@@ -120,10 +166,16 @@ LATIN_SUFFIXES = ("'s", "ge", "ko", "ne")
 QUERY_STARTERS = (
     "how", "who", "whom", "what", "which", "show", "list", "tell", "give me", "display", "kitna",
     "kitne", "kaun", "kaunse", "kya", "dikhao", "batao", "eshtu", "yestu", "yaaru", "yaru", "elli",
+    "did", "does",
     "ಎಷ್ಟು", "ಯಾರು", "ತೋರಿಸು",
     "कितना", "कौन", "दिखाओ",
 )
-QUERY_WORDS = set(QUERY_STARTERS) | {"balance", "owe", "outstanding", "pending", "due", "summary",
+# Question words that may appear anywhere in a spoken question ("Ivattu yaar yaar credit
+# tagondiddare" = who all took credit today). "yaar" alone is also Hindi for "friend", so it only
+# marks a question when the sentence has no amount.
+INTERROGATIVES = {"who", "whom", "yaar", "yaaru", "yaru", "kaun", "kis", "kisne", "eshtu", "yestu",
+                  "kitna", "kitne", "ಯಾರು", "ಯಾರ್", "ಎಷ್ಟು", "कौन", "कितना"}
+QUERY_WORDS = set(QUERY_STARTERS) | INTERROGATIVES | {"balance", "owe", "outstanding", "pending", "due", "summary",
                                      "report", "history", "statement", "transactions", "entries"}
 
 
@@ -179,29 +231,62 @@ class NumberSpan:
     value: Decimal
     start: int
     end: int  # exclusive token index
+    bare_scale: bool = False  # began with "sau"/"saavira" and no number before it
+
+
+def _plain_value(tokens: list[Token], i: int) -> tuple[Decimal, str] | None:
+    """Value and kind of a non-scale number token at position i."""
+    low = tokens[i].low
+    if re.fullmatch(r"\d+(\.\d+)?", low):
+        return Decimal(low), "digit"
+    if low in NUMBER_WORDS:
+        return Decimal(NUMBER_WORDS[low]), "word"
+    if low in CONTEXT_NUMBER_WORDS and i + 1 < len(tokens) and tokens[i + 1].low in SCALES:
+        return Decimal(CONTEXT_NUMBER_WORDS[low]), "word"
+    return None
+
+
+def _can_follow(last_val: Decimal, val: Decimal) -> bool:
+    """'twenty five', 'ainooru aivattu' (500 + 50), 'ainooru 50': a smaller number filling
+    the zeros of the previous one. 'five 50' or 'twenty twenty' start a new number."""
+    if last_val < 20 or val >= last_val or val != val.to_integral_value() \
+            or last_val != last_val.to_integral_value():
+        return False
+    return int(last_val) % (10 ** len(str(int(val)))) == 0
 
 
 def find_numbers(tokens: list[Token]) -> list[NumberSpan]:
-    """Group number tokens: "two hundred and fifty" -> 250, "2 thousand 500" -> 2500."""
+    """Group number tokens into amounts.
+
+    "two hundred and fifty" -> 250, "2 thousand 500" -> 2500, "ek hazaar 200" -> 1200,
+    "eradu saavira 500" -> 2500, "paanch sau pachaas" -> 550, "saadhe teen sau" -> 350.
+    """
     spans: list[NumberSpan] = []
     i = 0
     while i < len(tokens):
-        if not _is_number_token(tokens[i].low) or tokens[i].low in SCALES:
+        low = tokens[i].low
+        half = low in HALF_MORE_WORDS
+        if not (half or low in SCALES or _plain_value(tokens, i)):
             i += 1
             continue
         start = i
+        if half:
+            i += 1
+        first = i
+        bare = i < len(tokens) and tokens[i].low in SCALES \
+            and (tokens[i - 1].low if i > 0 else "") not in ONE_WORDS
         total = Decimal(0)
         current = Decimal(0)
         last_kind = None  # "digit" | "word" | "scale"
         last_val = Decimal(0)
         while i < len(tokens):
             low = tokens[i].low
-            if low == "and" and last_kind in ("scale", "word", "digit") and i + 1 < len(tokens) \
-                    and _is_number_token(tokens[i + 1].low) and last_kind == "scale":
+            if low == "and" and last_kind == "scale" and i + 1 < len(tokens) \
+                    and (_plain_value(tokens, i + 1) or tokens[i + 1].low in SCALES):
                 i += 1
                 continue
             if low in SCALES:
-                if last_kind is None:
+                if last_kind is None and i != first:
                     break
                 scale = SCALES[low]
                 if current == 0:
@@ -211,26 +296,27 @@ def find_numbers(tokens: list[Token]) -> list[NumberSpan]:
                     current = Decimal(0)
                 else:
                     current *= scale
-                last_kind = "scale"
+                last_kind, last_val = "scale", Decimal(scale)
                 i += 1
                 continue
-            if re.fullmatch(r"\d+(\.\d+)?", low):
-                if last_kind in ("digit", "word"):
-                    break
-                val, kind = Decimal(low), "digit"
-            elif low in NUMBER_WORDS:
-                val, kind = Decimal(NUMBER_WORDS[low]), "word"
-                if last_kind == "digit":
-                    break
-                if last_kind == "word" and not (last_val % 10 == 0 and 20 <= last_val <= 90 and val < 10):
-                    break
-            else:
+            pv = _plain_value(tokens, i)
+            if pv is None:
                 break
+            val, kind = pv
+            if last_kind == "digit":
+                break
+            if last_kind == "word" and not _can_follow(last_val, val):
+                break
+            if half:
+                val += Decimal("0.5")
+                half = False
             current += val
-            last_val = val
-            last_kind = kind
+            last_val, last_kind = val, kind
             i += 1
-        spans.append(NumberSpan(total + current, start, i))
+        value = total + current
+        if value and last_kind is not None:
+            spans.append(NumberSpan(value, start, i, bare_scale=bare))
+        i = max(i, start + 1)
     return spans
 
 
@@ -258,15 +344,36 @@ def is_keyword(low: str) -> bool:
         or low in SALE_WORDS or low in PAID_WORDS or low in TOOK_WORDS or low in UPI_WORDS
         or low in CASH_WORDS or low in YESTERDAY_WORDS or low in ITEMS or low in HONORIFICS
         or low in NUMBER_WORDS or low in SCALES or low in QUANTITY_UNITS or low in QUERY_WORDS
-        or low in NAME_FOLLOWERS or low in NAME_PRECEDERS
+        or low in NAME_FOLLOWERS or low in NAME_PRECEDERS or low in NEGATION_WORDS
+        or low in GIVE_VERBS or low in SHOP_SUBJECTS or low in UNCERTAIN_AMOUNT_WORDS
+        or low in NEGATIVE_WORDS or low in HALF_MORE_WORDS or low in CONTEXT_NUMBER_WORDS
+        or low in INTERROGATIVES
     )
 
 
-def match_known_customers(tokens: list[Token], known: list[str]) -> list[str]:
-    """Return known customer names mentioned in the tokens (longest first)."""
+def _name_forms(raw: str) -> set[str]:
+    """A spoken word with any case suffix removed: Rameshge / ರಮೇಶ್ಗೆ -> Ramesh / ರಮೇಶ್."""
+    forms = {raw, _strip_suffix(raw)}
+    for suf in LATIN_SUFFIXES:
+        if raw.casefold().endswith(suf) and len(raw) > len(suf) + 2:
+            forms.add(raw[: -len(suf)])
+    return forms
+
+
+def match_known_customers(tokens: list[Token], known: list[str], notes: list[str] | None = None) -> list[str]:
+    """Return customer names mentioned in the tokens (longest first).
+
+    Besides exact matches this returns:
+    - a saved customer whose name sounds the same in the other script (ರಮೇಶ್ -> Ramesh);
+      several such matches are all returned, so the caller asks which one;
+    - a longer spoken name ("Ramesh Kumar") next to a saved shorter one ("Ramesh"), so the
+      caller asks instead of silently charging the saved customer.
+    Every non-exact match adds an explanation to ``notes``.
+    """
     lows = [t.low for t in tokens]
     found: list[str] = []
     used: set[int] = set()
+    exact: list[tuple[str, int, int]] = []
     for name in sorted(known, key=lambda n: -len(n)):
         parts = name.casefold().split()
         n = len(parts)
@@ -280,8 +387,42 @@ def match_known_customers(tokens: list[Token], known: list[str]) -> list[str]:
             ) or _strip_suffix(last) == parts[-1]
             if window[:-1] == parts[:-1] and last_ok:
                 found.append(name)
+                exact.append((name, i, n))
                 used.update(range(i, i + n))
                 break
+
+    # Same name, other script
+    for i, t in enumerate(tokens):
+        if i in used or is_keyword(t.low) or not _looks_like_name(t.raw):
+            continue
+        keys = {phonetic_key(f) for f in _name_forms(t.raw)}
+        hits = [
+            name for name in known
+            if name not in found and len(name.split()) == 1 and not same_script(name, t.raw)
+            and len(phonetic_key(name)) >= 3 and phonetic_key(name) in keys
+        ]
+        if hits:
+            used.add(i)
+            found.extend(hits)
+            if notes is not None:
+                for h in hits:
+                    notes.append(f"I heard “{t.raw}” and matched it to your customer {h}. "
+                                 "Check that this is the same person.")
+
+    # A longer spoken name than the saved one
+    known_parts = {p for n in known for p in n.casefold().split()}
+    for name, i, n in exact:
+        j = i + n
+        if j >= len(tokens) or j in used:
+            continue
+        nxt = tokens[j]
+        if nxt.raw[:1].isupper() and _looks_like_name(nxt.raw) and not is_keyword(nxt.low) \
+                and nxt.low not in known_parts:
+            longer = " ".join(t.raw for t in tokens[i:j + 1])
+            found.append(longer)
+            used.add(j)
+            if notes is not None:
+                notes.append(f"I heard “{longer}”. Is that your customer {name}, or a different person?")
     return found
 
 
@@ -325,6 +466,37 @@ def extract_name_candidates(tokens: list[Token], skip: set[int]) -> list[str]:
     return cands
 
 
+def _is_negated(lows: list[str]) -> bool:
+    return any(
+        w in NEGATION_WORDS or (w.isascii() and len(w) > 4 and w.endswith("illa")) or w.endswith("ಿಲ್ಲ")
+        for w in lows
+    )
+
+
+def _shop_gives(tokens: list[Token], lowset: set[str], known_parts: set[str]) -> bool:
+    """True when the sentence says the SHOP gave money to the customer."""
+    lows = [t.low for t in tokens]
+    gives = bool(lowset & GIVE_VERBS)
+    if lowset & SHOP_GAVE_VERBS:
+        return True  # "kotte" = I gave, "lent"
+    if gives and lowset & SHOP_SUBJECTS and "from" not in lowset:
+        return True  # "I gave Ramesh 200", "maine Ramesh ko 200 diye"
+    if not (gives or lowset & PAID_WORDS):
+        return False
+    for i, w in enumerate(lows):
+        prev_is_name = i > 0 and _looks_like_name(tokens[i - 1].raw) and not is_keyword(lows[i - 1])
+        if w in RECIPIENT_MARKERS and prev_is_name:
+            return True  # "Ramesh ko 200 diya", "Ramesh ge 200 kotte"
+        if w.endswith("ಗೆ") and _looks_like_name(tokens[i].raw) and not is_keyword(w):
+            return True  # "ರಮೇಶ್‌ಗೆ 200 ಕೊಟ್ಟೆ"
+        if w.isascii() and w.endswith("ge") and w[:-2] in known_parts:
+            return True  # "Rameshge 200 kotte"
+        if w == "to" and gives and i + 1 < len(lows) and not is_keyword(lows[i + 1]) \
+                and _looks_like_name(tokens[i + 1].raw):
+            return True  # "gave 200 to Ramesh"
+    return False
+
+
 def parse_transaction(text: str, known_customers: list[str]) -> ParsedDraft:
     d = ParsedDraft()
     norm = normalise(text)
@@ -332,17 +504,29 @@ def parse_transaction(text: str, known_customers: list[str]) -> ParsedDraft:
     tokens = tokenize(norm)
     lows = [t.low for t in tokens]
     lowset = set(lows)
+    known_parts = {p for n in known_customers for p in n.casefold().split()}
 
     # ----- amount
     spans = find_numbers(tokens)
     skip: set[int] = set()
     marked, plain = [], []
+    negative = any(re.fullmatch(r"[-−]\d+(\.\d+)?", w) for w in lows)
+    unsure_part = False
     for s in spans:
         skip.update(range(s.start, s.end))
         before = lows[s.start - 1] if s.start > 0 else ""
         after = lows[s.end] if s.end < len(lows) else ""
         # "2 kg", "3 packets", "2 soaps" are quantities, not money
         if after in QUANTITY_UNITS or after in ITEMS or after.rstrip("s") in ITEMS:
+            continue
+        if before in NEGATIVE_WORDS:
+            negative = True
+            continue
+        # "chhabbis sau": a scale word after a word we don't know may be part of a bigger
+        # number we failed to understand. Never record the smaller number we did catch.
+        if s.bare_scale and before and not is_keyword(before) and before not in known_parts \
+                and not any(f.casefold() in known_parts for f in _name_forms(tokens[s.start - 1].raw)):
+            unsure_part = True
             continue
         (marked if (after in CURRENCY or before in CURRENCY) else plain).append(s)
     # Any other stray number makes the amount ambiguous: ask rather than guess.
@@ -351,15 +535,27 @@ def parse_transaction(text: str, known_customers: list[str]) -> ParsedDraft:
     for v in chosen:
         if v not in uniq:
             uniq.append(v)
-    if len(uniq) == 1:
+    valid = [v for v in uniq if v > 0 and v == v.quantize(Decimal("0.01"))]
+    if negative:
+        d.missing.append("amount")
+        d.notes.append("Amounts can't be negative. To reduce what a customer owes, record a "
+                       "repayment, or cancel the wrong entry in History.")
+    elif unsure_part:
+        d.missing.append("amount")
+        d.notes.append("I may have missed part of the amount, so I won't guess it.")
+    elif len(uniq) == 1:
         v = uniq[0]
-        if v <= 0 or v != v.quantize(Decimal("0.01")):
+        if not valid:
             d.missing.append("amount")
             d.notes.append("The amount was not a valid rupee value.")
+        elif lowset & UNCERTAIN_AMOUNT_WORDS:
+            d.missing.append("amount")
+            d.amount_candidates = [int(v * 100)]
+            d.notes.append("That sounded like an approximate amount. Please confirm the exact amount.")
         else:
             d.amount_paise = int(v * 100)
     elif len(uniq) > 1:
-        d.amount_candidates = [int(v * 100) for v in uniq if v > 0 and v == v.quantize(Decimal("0.01"))]
+        d.amount_candidates = [int(v * 100) for v in valid]
         d.missing.append("amount")
     else:
         d.missing.append("amount")
@@ -382,7 +578,21 @@ def parse_transaction(text: str, known_customers: list[str]) -> ParsedDraft:
     paid = bool(lowset & PAID_WORDS)
     eng_paid = bool(lowset & ENGLISH_PAID)
     took = bool(lowset & TOOK_WORDS)
-    if rep:
+    shop_gives = _shop_gives(tokens, lowset, known_parts)
+    if _is_negated(lows):
+        d.notes.append("I heard “not”, so I won't record this as said. Tell me what did happen, "
+                       "or choose the entry type below.")
+        d.missing.append("type")
+    elif len(uniq) > 1 and (cred or took) and (rep or paid or sale):
+        d.notes.append("That sounds like two entries. Please say them one at a time.")
+        d.missing.append("type")
+    elif shop_gives and not cred:
+        d.notes.append("It sounded like you gave money to the customer. That is not a repayment. "
+                       "If it was a loan, choose Udhaar.")
+        d.missing.append("type")
+    elif shop_gives:
+        d.type = "credit"  # "Ramesh ko 500 udhaar diya", "I gave Ramesh 500 on credit"
+    elif rep:
         d.type = "repayment"
     elif cred and eng_paid:
         d.type = "repayment"  # "Ramesh paid 200 of his udhaar"
@@ -406,7 +616,7 @@ def parse_transaction(text: str, known_customers: list[str]) -> ParsedDraft:
             d.missing.append("method")
 
     # ----- customer name
-    known = match_known_customers(tokens, known_customers)
+    known = match_known_customers(tokens, known_customers, d.notes)
     if known:
         d.name_candidates = known
     else:

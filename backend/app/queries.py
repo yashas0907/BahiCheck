@@ -29,8 +29,16 @@ SALES_WORDS = {"sale", "sales", "sold", "sell", "business", "becha", "vyapar", "
                "ಮಾರಾಟ"}
 CREDIT_WORDS = {"credit", "udhaar", "udhar", "udri", "udhari", "khata"}
 GIVE_WORDS = {"give", "gave", "given", "diya", "diye", "kottidini", "kotte", "extended"}
-WHO_WORDS = {"who", "whom", "kaun", "kaunse", "yaaru", "yaru", "ಯಾರು", "कौन",
+WHO_WORDS = {"who", "whom", "kaun", "kaunse", "kis", "kisne", "yaar", "yaaru", "yaru", "ಯಾರು", "ಯಾರ್", "कौन",
              "list", "customers", "debtors", "everyone", "people"}
+# Owing words that never mean "took on credit" (unlike udhaar / udri)
+OWE_STRICT = OWE_WORDS - {"udhaar", "udhar", "udri", "ಉದ್ರಿ"}
+TOOK_WORDS = {"took", "take", "taken", "takes", "liya", "liye", "tagondru", "tagondu", "tagondidare",
+              "tagondiddare", "tagondidane", "tagondiddane", "ತಗೊಂಡ", "ತಗೊಂಡರು", "ತಗೊಂಡಿದ್ದಾರೆ"}
+PAID_WORDS = {"pay", "paid", "pays", "repaid", "repay", "returned", "return", "kotta", "kottidane",
+              "kottiddane", "kottidare", "kottiddare", "kottaru", "kottidru", "diya", "diye", "jama",
+              "wapas", "received", "receive", "got", "collected", "ಕೊಟ್ಟ", "ಕೊಟ್ಟರು",
+              "ಕೊಟ್ಟಿದ್ದಾನೆ", "ಕೊಟ್ಟಿದ್ದಾರೆ"}
 UPI_WORDS = {"upi", "gpay", "phonepe", "paytm", "online", "qr"}
 CASH_WORDS = {"cash", "nagad", "nakad", "nagadu"}
 
@@ -64,14 +72,22 @@ def answer_query(conn: sqlite3.Connection, question: str) -> dict:
     period = _period(words, low)
     label = PERIOD_LABELS[period]
     start, end = period_range(period)
-    names = match_known_customers(tokens, [c["name"] for c in ledger.all_customers(conn)])
+    notes: list[str] = []
+    names = match_known_customers(tokens, [c["name"] for c in ledger.all_customers(conn)], notes)
 
-    # --- one customer's balance or ledger
+    # --- one customer's balance, payments, credit or ledger
     if names:
-        customer = ledger.find_customer(conn, names[0])
-        assert customer is not None
+        customer = ledger.find_customer(conn, names[0]) if len(names) == 1 else None
+        if customer is None:
+            return _answer("ambiguous_customer",
+                           f"Which customer do you mean: {' or '.join(names[:3])}?",
+                           candidates=names, notes=notes)
         detail = ledger.customer_ledger(conn, customer["id"])
         bal = detail["customer"]["balance_paise"]
+        if words & PAID_WORDS and not words & OWE_STRICT:
+            return _customer_period(conn, detail, "repayment", period, notes)
+        if words & TOOK_WORDS and not words & OWE_STRICT:
+            return _customer_period(conn, detail, "credit", period, notes)
         if words & LEDGER_WORDS:
             entries = [e for e in detail["entries"] if not e["is_reversal"]][:10]
             text = (f"{customer['name']} has {len(entries)} recent entr{'y' if len(entries) == 1 else 'ies'}. "
@@ -95,6 +111,12 @@ def answer_query(conn: sqlite3.Connection, question: str) -> dict:
                                similar=ledger.similar_customers(conn, cand))
 
     totals = ledger.period_totals(conn, start, end)
+
+    # --- who took credit in a period ("Who took credit today?", "Ivattu yaar yaar credit
+    # tagondiddare?"): a list of today's udhaar entries, not everyone who still owes money
+    if words & WHO_WORDS and not words & OWE_STRICT and (
+            words & TOOK_WORDS or (words & CREDIT_WORDS and words & GIVE_WORDS)):
+        return _credit_takers(conn, start, end, period, label)
 
     # --- who owes money
     if (words & WHO_WORDS and words & (OWE_WORDS | CREDIT_WORDS)) or words & {"debtors", "defaulters"}:
@@ -187,3 +209,55 @@ def _balance_sentence(name: str, bal: int) -> str:
     if bal < 0:
         return f"{name} has paid {format_inr(-bal)} in advance. Nothing is owed."
     return f"{name} owes you nothing. Their khata is clear."
+
+
+def _sum(rows: list[dict], method: str | None = None) -> int:
+    return sum(r["amount_paise"] for r in rows if method is None or r["method"] == method)
+
+
+def _active(conn: sqlite3.Connection, start, end, **kw) -> list[dict]:
+    rows = ledger.list_transactions(conn, start, end, include_reversals=False, **kw)
+    return [r for r in rows if not r["voided"]]
+
+
+def _customer_period(conn: sqlite3.Connection, detail: dict, txn_type: str, period: str,
+                     notes: list[str]) -> dict:
+    """What one customer paid (or took on udhaar) in a period, plus their balance."""
+    c = detail["customer"]
+    start, end = period_range(period)
+    label = PERIOD_LABELS[period]
+    rows = _active(conn, start, end, customer_id=c["id"], txn_type=txn_type)
+    amt = _sum(rows)
+    balance = _balance_sentence(c["name"], c["balance_paise"])
+    if txn_type == "repayment":
+        if not amt:
+            text = f"No payment from {c['name']} was recorded {label}. {balance}"
+        else:
+            cash, upi = _sum(rows, "cash"), _sum(rows, "upi")
+            how = f"{format_inr(cash)} cash and {format_inr(upi)} UPI" if cash and upi else                 ("cash" if cash else "UPI")
+            text = f"{c['name']} paid you {format_inr(amt)} {label} ({how}). {balance}"
+        intent = "customer_payments"
+    else:
+        text = (f"{c['name']} took {format_inr(amt)} on udhaar {label}. {balance}" if amt
+                else f"{c['name']} took no udhaar {label}. {balance}")
+        intent = "customer_credit"
+    return _answer(intent, text, customer=c, transactions=rows, total_paise=amt, period=period, notes=notes)
+
+
+def _credit_takers(conn: sqlite3.Connection, start, end, period: str, label: str) -> dict:
+    rows = [r for r in _active(conn, start, end, txn_type="credit")]
+    if not rows:
+        return _answer("credit_takers", f"Nobody took udhaar {label}.", transactions=[], total_paise=0,
+                       period=period)
+    per: dict[str, int] = {}
+    for r in rows:
+        per[r["customer_name"]] = per.get(r["customer_name"], 0) + r["amount_paise"]
+    ranked = sorted(per.items(), key=lambda kv: (-kv[1], kv[0]))
+    total = sum(per.values())
+    who = ", ".join(f"{n} {format_inr(a)}" for n, a in ranked[:6])
+    more = f" and {len(ranked) - 6} more" if len(ranked) > 6 else ""
+    n = len(ranked)
+    text = (f"{n} customer{'s' if n != 1 else ''} took udhaar {label}, {format_inr(total)} in total: "
+            f"{who}{more}.")
+    return _answer("credit_takers", text, transactions=rows, total_paise=total, period=period)
+

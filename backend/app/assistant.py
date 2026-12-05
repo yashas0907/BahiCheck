@@ -16,6 +16,8 @@ TYPE_LABELS = {"credit": "udhaar (credit)", "repayment": "repayment", "sale": "s
 
 def _question(missing: list[str], draft, amount_candidates: list[int]) -> str:
     if "amount" in missing:
+        if len(amount_candidates) == 1:
+            return f"Please confirm the exact amount. Was it {format_inr(amount_candidates[0])}?"
         if amount_candidates:
             opts = " or ".join(format_inr(a) for a in amount_candidates[:3])
             return f"I heard more than one amount. Was it {opts}?"
@@ -75,6 +77,7 @@ def interpret(conn: sqlite3.Connection, text: str) -> dict:
         "current_balance_paise": None,
         "new_balance_paise": None,
         "warnings": [],
+        "possible_duplicate": None,
     }
     if d.yesterday:
         draft["occurred_at"] = (now_utc() - timedelta(days=1)).isoformat()

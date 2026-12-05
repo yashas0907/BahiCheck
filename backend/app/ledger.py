@@ -14,8 +14,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from .db import write_tx
-from .money import AmountError, validate_paise
+from .money import AmountError, format_inr, validate_paise
 from .timeutil import iso_ist, now_utc, period_range, to_ts
+from .translit import phonetic_key, same_script
 
 TXN_TYPES = ("credit", "repayment", "sale")
 METHODS = ("credit", "cash", "upi")
@@ -90,7 +91,13 @@ def similar_customers(conn: sqlite3.Connection, name: str, limit: int = 3) -> li
     customers = all_customers(conn)
     keys = {c["name"].casefold(): c for c in customers}
     matches = difflib.get_close_matches(key, list(keys), n=limit, cutoff=0.7)
-    return [keys[m] for m in matches if m != key]
+    out = [keys[m] for m in matches if m != key]
+    # The same name written in the other script (ರಮೇಶ್ / Ramesh)
+    pk = phonetic_key(name)
+    for c in customers:
+        if len(out) < limit and c not in out and not same_script(c["name"], name)                 and len(pk) >= 3 and phonetic_key(c["name"]) == pk:
+            out.append(c)
+    return out
 
 
 def _create_customer(conn: sqlite3.Connection, name: str, is_sample: bool = False) -> dict:
@@ -177,6 +184,43 @@ def normalise_input(t: TxnInput) -> TxnInput:
     return t
 
 
+# A second identical entry within this window is probably the same sentence said twice.
+DUPLICATE_WINDOW = timedelta(minutes=15)
+
+
+def _entry_label(t: TxnInput) -> str:
+    amt = format_inr(t.amount_paise)
+    how = "UPI" if t.method == "upi" else "cash"
+    if t.type == "credit":
+        return f"{amt} udhaar for {t.customer_name}"
+    if t.type == "repayment":
+        return f"{amt} {how} repayment from {t.customer_name}"
+    return f"{amt} {how} sale" + (f" to {t.customer_name}" if t.customer_name else "")
+
+
+def possible_duplicate(conn: sqlite3.Connection, t: TxnInput, customer: dict | None) -> dict | None:
+    """The most recent identical, still-active entry saved in the last few minutes, if any.
+
+    Only a warning: a shopkeeper can legitimately record the same amount twice.
+    Sample data and cancelled entries are ignored.
+    """
+    if t.customer_name and not customer:
+        return None  # a brand-new customer has no earlier entries
+    now = now_utc()
+    row = conn.execute(
+        """SELECT id, created_at FROM active_transactions
+           WHERE type = ? AND method = ? AND amount_paise = ? AND customer_id IS ?
+             AND source != 'sample' AND created_at >= ?
+           ORDER BY created_at DESC, id DESC LIMIT 1""",
+        (t.type, t.method, t.amount_paise, customer["id"] if customer else None,
+         to_ts(now - DUPLICATE_WINDOW)),
+    ).fetchone()
+    if not row:
+        return None
+    minutes = max(0, (to_ts(now) - row["created_at"]) // 60)
+    return {"id": row["id"], "minutes_ago": minutes}
+
+
 def preview(conn: sqlite3.Connection, t: TxnInput) -> dict:
     """Validate a draft without saving; return what *would* happen."""
     t = normalise_input(t)
@@ -193,6 +237,11 @@ def preview(conn: sqlite3.Connection, t: TxnInput) -> dict:
             warnings.append(f"{t.customer_name} has no outstanding udhaar. This will be recorded as an advance.")
         else:
             warnings.append("Repayment is more than the outstanding amount; the extra becomes an advance.")
+    dup = possible_duplicate(conn, t, customer)
+    if dup:
+        when = "just now" if dup["minutes_ago"] < 1 else             f"{dup['minutes_ago']} minute{'s' if dup['minutes_ago'] != 1 else ''} ago"
+        warnings.insert(0, f"This looks like a repeat: the same {_entry_label(t)} was saved {when} "
+                           f"(entry #{dup['id']}). Save it again only if it is a separate entry.")
     return {
         "type": t.type,
         "method": t.method,
@@ -206,6 +255,7 @@ def preview(conn: sqlite3.Connection, t: TxnInput) -> dict:
         "current_balance_paise": current,
         "new_balance_paise": current + delta,
         "warnings": warnings,
+        "possible_duplicate": dup,
     }
 
 

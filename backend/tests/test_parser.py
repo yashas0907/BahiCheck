@@ -16,7 +16,7 @@ KNOWN = ["Ramesh", "Suresh", "Lakshmi", "Anil"]
     ("Sold rice for 180 rupees cash", "sale", "cash", 18000, None),
     ("UPI sale of ₹640", "sale", "upi", 64000, None),
     ("Ramesh paid 200 of his udhaar", "repayment", None, 20000, "Ramesh"),
-    ("ರಮೇಶ್‌ಗೆ 250 ರೂಪಾಯಿ ಉದ್ರಿ", "credit", "credit", 25000, "ರಮೇಶ್"),
+    ("ರಮೇಶ್‌ಗೆ 250 ರೂಪಾಯಿ ಉದ್ರಿ", "credit", "credit", 25000, "Ramesh"),  # matched across scripts
     ("Ramesh ge ೨೫೦ udri", "credit", "credit", 25000, "Ramesh"),  # Kannada digits
 ])
 def test_parses_core_transactions(text, typ, method, paise, name):
