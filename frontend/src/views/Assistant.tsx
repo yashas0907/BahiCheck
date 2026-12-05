@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AlertTriangle, CheckCircle2, Info, Keyboard, Loader2, Mic, MicOff, PenLine, RotateCcw, Send, Square, Undo2 } from "lucide-react";
-import { api, ApiError, type InterpretResult, type TransactionResult } from "../lib/api";
+import { api, ApiError, type CustomerResult, type InterpretResult, type TransactionResult } from "../lib/api";
 import { formatINR, TYPE_LABEL } from "../lib/format";
 import { LANGUAGES, micPermissionState, SPEECH_ERROR_MESSAGES, useSpeechRecognition } from "../lib/speech";
 import { useVoiceReplies } from "../lib/voiceReplies";
 import VoiceControls from "../components/VoiceControls";
 import ConfirmCard, { confirmQuestion, type ConfirmHandle, type SavedInfo } from "../components/ConfirmCard";
 import AnswerCard from "../components/AnswerCard";
+import CustomerCard, { type AddedCustomer } from "../components/CustomerCard";
 import { navigate } from "../lib/nav";
 
 const EXAMPLES = [
@@ -24,6 +25,7 @@ type Phase =
   | { kind: "result"; result: InterpretResult; source: "voice" | "text" | "manual" }
   | { kind: "manual" }
   | { kind: "saved"; saved: SavedInfo; undone?: boolean }
+  | { kind: "customer_added"; customer: AddedCustomer }
   | { kind: "failed"; message: string; text: string; source: "voice" | "text" };
 
 const LS_LANG = "bahicheck.lang";
@@ -58,16 +60,17 @@ function savedSentence(s: SavedInfo): string {
 const REPEAT_LINE = "This looks like a repeat of an entry saved a moment ago. Save it again only if it is a separate entry.";
 
 /** What BahiCheck asks about a card: the open question, or "save this?". */
-function cardPrompt(r: TransactionResult): string {
-  if (r.status !== "ready") return r.question;
+function cardPrompt(r: TransactionResult | CustomerResult): string {
+  if (r.kind === "customer" || r.status !== "ready") return r.question;
   const d = r.draft;
   if (d.possible_duplicate) return REPEAT_LINE;
-  // Things a listener must hear before saying "yes": a new name (maybe misheard) and the date.
+  // Things a listener must hear before saying "yes": a look-alike name, an advance, the date.
   let before = "";
-  if (d.is_new_customer && d.customer_name) before += `${d.customer_name} is a new customer. `;
+  if (d.is_new_customer && d.similar_customers.length) before += `You already have ${d.similar_customers.map((c) => c.name).join(" or ")}. `;
+  if (d.type === "repayment" && d.new_balance_paise !== null && d.new_balance_paise < 0) before += `This leaves ${formatINR(-d.new_balance_paise)} as an advance. `;
   if (d.occurred_at && new Date(d.occurred_at).toDateString() !== new Date().toDateString()) before += "Dated yesterday. ";
   else if (r.notes.some((n) => n.includes("dated today"))) before += "This will be dated today. ";
-  return before + confirmQuestion({ type: d.type, method: d.method, amount_paise: d.amount_paise, customer: d.customer_name ?? "" });
+  return before + confirmQuestion({ type: d.type, method: d.method, amount_paise: d.amount_paise, customer: d.customer_name ?? "", isNew: d.is_new_customer });
 }
 
 export default function Assistant({ onSaved, notify, startTyping = false }: { onSaved: () => void; notify: (m: string) => void; startTyping?: boolean }) {
@@ -88,9 +91,10 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
   const resultRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<ConfirmHandle>(null);
   const lastSavedRef = useRef<SavedInfo | null>(null); // the entry "undo" refers to (this session only)
+  const lastAddedRef = useRef<string | null>(null); // a customer added after that entry (undo must not reach past it)
   const language = LANGUAGES.find((l) => l.code === lang) ?? LANGUAGES[0];
 
-  const cardOpen = phase.kind === "manual" || (phase.kind === "result" && phase.result.kind === "transaction");
+  const cardOpen = phase.kind === "manual" || (phase.kind === "result" && (phase.result.kind === "transaction" || phase.result.kind === "customer"));
   // Latest values for callbacks that run after a reply is spoken or a request returns
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
@@ -117,7 +121,7 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
   }, [speechSupported, startListening]);
 
   const sayCard = useCallback(
-    (r: TransactionResult, prefix: string, listen: boolean) => say(prefix + cardPrompt(r), listen ? listenForAnswer : undefined),
+    (r: TransactionResult | CustomerResult, prefix: string, listen: boolean) => say(prefix + cardPrompt(r), listen ? listenForAnswer : undefined),
     [say, listenForAnswer],
   );
 
@@ -140,6 +144,14 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
 
   async function undoLast(prev: Phase) {
     const s = lastSavedRef.current;
+    if (lastAddedRef.current) {
+      // The last thing done was adding a customer: never cancel an older money entry instead.
+      setPhase(prev.kind === "processing" ? { kind: "idle" } : prev);
+      const msg = `${lastAddedRef.current} was added as a customer with no entries, so no money changed. Undo only cancels money entries; to cancel an older one, open History.`;
+      setReplyNote(msg);
+      say(msg);
+      return;
+    }
     if (!s) {
       setPhase(prev.kind === "processing" ? { kind: "idle" } : prev);
       const msg = "There is no entry from this session to undo. To cancel an older entry, open History.";
@@ -166,6 +178,13 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
         if (result.kind === "command") {
           const savedShown = prev.kind === "saved" && !prev.undone;
           if (result.command === "undo") return void undoLast(prev);
+          if (prev.kind === "customer_added" && (result.command === "confirm" || result.command === "cancel")) {
+            const msg = `${prev.customer.name} is already in your khata. Nothing more was added.`;
+            setPhase(prev);
+            setReplyNote(msg);
+            say(msg);
+            return;
+          }
           if (savedShown && (result.command === "confirm" || result.command === "cancel")) {
             // A late or repeated "yes" never saves twice.
             const msg = result.command === "confirm" ? "That entry is already saved." : "That entry is already saved. Say “undo” to cancel it.";
@@ -179,7 +198,7 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
           return;
         }
         setPhase({ kind: "result", result, source });
-        if (result.kind === "transaction") {
+        if (result.kind === "transaction" || result.kind === "customer") {
           setTurn((t) => t + 1);
           sayCard(result, "", source === "voice");
         } else say(result.text);
@@ -215,7 +234,9 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
     try {
       const r = await api.reply(clean, card.pending());
       if (!cardOpenRef.current) return; // the card was closed while we waited
-      if (r.action === "update") {
+      if (r.action === "update" && phaseRef.current.kind === "result" && phaseRef.current.result.kind === "customer") {
+        return; // a customer card has nothing to update (the server never sends this)
+      } else if (r.action === "update") {
         const p = phaseRef.current;
         const src = p.kind === "result" ? p.source : "manual";
         setHeard({ said: clean, understood: r.understood });
@@ -301,11 +322,24 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
     setPhase({ kind: "idle" });
   }
 
+  function handleCustomerAdded(c: AddedCustomer) {
+    speech.cancel();
+    setHeard(null);
+    setReplyNote(null);
+    if (c.created) lastAddedRef.current = c.name;
+    setPhase({ kind: "customer_added", customer: c });
+    onSaved();
+    say(c.created ? `Added ${c.name} to your khata. No money was recorded.` : `${c.name} is already in your khata, so nothing was added.`);
+  }
+
   function handleSaved(saved: SavedInfo) {
     speech.cancel();
     setHeard(null);
     setReplyNote(null);
-    if (!saved.duplicate) lastSavedRef.current = saved;
+    if (!saved.duplicate) {
+      lastSavedRef.current = saved;
+      lastAddedRef.current = null;
+    }
     setPhase({ kind: "saved", saved });
     onSaved();
     say(saved.duplicate ? "This entry was already saved." : savedSentence(saved));
@@ -480,8 +514,33 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
       {phase.kind === "result" && phase.result.kind === "transaction" && (
         <ConfirmCard key={turn} handleRef={cardRef} result={phase.result as TransactionResult} source={phase.source} onSaved={handleSaved} onCancel={reset} />
       )}
-      {phase.kind === "result" && phase.result.kind !== "transaction" && phase.result.kind !== "command" && <AnswerCard result={phase.result} onAsk={(q) => process(q, "text")} />}
+      {phase.kind === "result" && phase.result.kind === "customer" && (
+        <CustomerCard key={turn} handleRef={cardRef} result={phase.result} onAdded={handleCustomerAdded} onCancel={reset} />
+      )}
+      {phase.kind === "result" && phase.result.kind !== "transaction" && phase.result.kind !== "customer" && phase.result.kind !== "command" && (
+        <AnswerCard result={phase.result} onAsk={(q) => process(q, "text")} />
+      )}
       {phase.kind === "manual" && <ConfirmCard handleRef={cardRef} result={null} source="manual" onSaved={handleSaved} onCancel={reset} />}
+
+      {phase.kind === "customer_added" && (
+        <section className="card success" aria-live="polite">
+          <div className="success-icon">
+            <CheckCircle2 size={32} />
+          </div>
+          <h2 className="success-title">{phase.customer.created ? "Customer added" : "Already in your khata"}</h2>
+          <p className="success-sub">
+            {phase.customer.created ? `${phase.customer.name} is in your khata with a balance of ₹0. No money was recorded.` : `${phase.customer.name} was already in your khata, so nothing was added.`}
+          </p>
+          <div className="actions-row" style={{ maxWidth: 420, margin: "0 auto" }}>
+            <button className="btn btn-primary" onClick={reset}>
+              <Mic size={17} /> Next entry
+            </button>
+            <button className="btn btn-ghost" onClick={() => navigate("khata", phase.customer.id)}>
+              Open {phase.customer.name}'s khata
+            </button>
+          </div>
+        </section>
+      )}
 
       {phase.kind === "saved" && (
         <section className={`card success ${phase.undone ? "is-undone" : ""}`} aria-live="polite">

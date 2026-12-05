@@ -132,6 +132,16 @@ def answer_query(conn: sqlite3.Connection, question: str) -> dict:
                 f"{top}{more}.")
         return _answer("debtors", text, customers=owing, total_paise=total)
 
+    # --- all customers ("who are my customers", "how many customers do I have")
+    if words & {"customers", "grahakaru", "ಗ್ರಾಹಕರು"}:
+        rows = ledger.customer_balances(conn)
+        if not rows:
+            return _answer("customers", "You have no customers in your khata yet.", customers=[])
+        names = ", ".join(c["name"] for c in rows[:8])
+        more = f" and {len(rows) - 8} more" if len(rows) > 8 else ""
+        text = f"You have {len(rows)} customer{'s' if len(rows) != 1 else ''}: {names}{more}."
+        return _answer("customers", text, customers=rows)
+
     # --- credit given in a period
     if words & CREDIT_WORDS and (words & GIVE_WORDS or (period != "today" or "today" in words)) \
             and not words & {"outstanding", "pending", "due", "owe", "owes"}:

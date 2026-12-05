@@ -114,10 +114,22 @@ export interface CommandResult {
   transcript: string;
 }
 
-export type InterpretResult = TransactionResult | AnswerResult | NotUnderstood | CommandResult;
+/** "Add a new customer named Ravi": adds the customer only, after a yes. No money is recorded. */
+export interface CustomerResult {
+  kind: "customer";
+  status: "ready";
+  customer_name: string;
+  similar_customers: { id: number; name: string; is_sample?: boolean }[];
+  question: string;
+  notes: string[];
+  transcript: string;
+}
+
+export type InterpretResult = TransactionResult | CustomerResult | AnswerResult | NotUnderstood | CommandResult;
 
 /** The confirmation card waiting for an answer, sent with a spoken or typed reply. */
 export interface Pending {
+  kind?: "transaction" | "customer";
   type: TxnType | null;
   method: Method | null;
   amount_paise: number | null;
@@ -200,6 +212,11 @@ export const api = {
     request<InterpretResult>("/api/interpret", { method: "POST", body: JSON.stringify({ text, language }) }),
   reply: (text: string, pending: Pending) =>
     request<ReplyResult>("/api/interpret/reply", { method: "POST", body: JSON.stringify({ text, pending }) }),
+  createCustomer: (name: string) =>
+    request<{ customer: { id: number; name: string; is_sample: boolean } }>("/api/customers", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    }),
   preview: (body: Omit<SaveBody, "source" | "transcript" | "client_request_id" | "allow_new_customer">) =>
     request<Draft>("/api/transactions/preview", { method: "POST", body: JSON.stringify(body) }),
   save: (body: SaveBody) =>

@@ -154,6 +154,13 @@ def interpret_reply(conn: sqlite3.Connection, text: str, pending: dict) -> dict:
         return _unclear("I didn't hear an answer.", pending)
     if _phrase_in(low, UNDO_PHRASES):
         return {"kind": "reply", "action": "undo"}
+    if pending.get("kind") == "customer":
+        # Adding a customer has nothing to fill in: only yes or cancel resolves it.
+        command = classify_command(text)
+        if command:
+            return {"kind": "reply", "action": command}
+        name = pending.get("customer_name") or "this customer"
+        return _unclear(f"Say “yes” to add {name}, or “cancel”.", pending)
 
     # A question is not an answer, even if it names a customer or an amount.
     if lows[0] in QUERY_STARTERS or " ".join(lows[:2]) in QUERY_STARTERS or lowset & INTERROGATIVES:

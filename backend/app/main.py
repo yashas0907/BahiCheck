@@ -107,6 +107,7 @@ class TextIn(BaseModel):
 
 class PendingIn(BaseModel):
     """The confirmation card that is waiting for an answer."""
+    kind: Literal["transaction", "customer"] = "transaction"
     type: Literal["credit", "repayment", "sale"] | None = None
     method: Literal["credit", "cash", "upi"] | None = None
     amount_paise: int | None = Field(default=None, gt=0)
@@ -122,6 +123,10 @@ class PendingIn(BaseModel):
 
 class ReplyIn(TextIn):
     pending: PendingIn
+
+
+class CustomerIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
 
 
 class VoidIn(BaseModel):
@@ -150,6 +155,12 @@ def customers(conn: sqlite3.Connection = Depends(get_conn)):
     rows = ledger.customer_balances(conn)
     rows.sort(key=lambda c: (-max(c["balance_paise"], 0), c["name"]))
     return {"customers": rows, "total_outstanding_paise": sum(max(c["balance_paise"], 0) for c in rows)}
+
+
+@app.post("/api/customers", status_code=201)
+def create_customer(body: CustomerIn, conn: sqlite3.Connection = Depends(get_conn)):
+    """Add a customer with no entries, after the shopkeeper confirmed. Never duplicates a name."""
+    return {"customer": ledger.create_customer(conn, body.name)}
 
 
 @app.get("/api/customers/{customer_id}")

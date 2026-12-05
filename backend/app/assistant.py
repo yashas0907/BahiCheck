@@ -8,7 +8,7 @@ from datetime import timedelta
 from . import ledger
 from .money import format_inr
 from .conversation import classify_command, is_method_only
-from .parser import looks_like_query, parse_transaction
+from .parser import looks_like_query, parse_new_customer, parse_transaction
 from .queries import answer_query
 from .timeutil import now_utc
 
@@ -40,6 +40,66 @@ def _question(missing: list[str], draft, amount_candidates: list[int]) -> str:
     return ""
 
 
+def _check_money_received(conn: sqlite3.Connection, d, notes: list[str]) -> str | None:
+    """Money from a named customer must fit what they actually owe. Never invents a balance:
+    an unknown name, a clear khata or more than is owed is asked about, not saved as said."""
+    name = d.customer_name
+    customer = ledger.find_customer(conn, name)
+    if customer is None:
+        d.type, d.type_reason = None, None
+        d.missing.append("type")
+        notes.append(f"{name} is not in your khata, so {name} has no udhaar to repay. If this was a "
+                     f"sale, choose Sale: {name} will be added as a new customer.")
+        return f"{name} is not in your khata yet. Was this a sale to {name}?"
+    bal = ledger.balance_of(conn, customer["id"])
+    if bal <= 0:
+        d.type, d.type_reason = None, None
+        d.missing.append("type")
+        notes.append(f"{customer['name']} owes nothing right now. Choose Sale if {customer['name']} "
+                     "bought something, or Repayment to keep it as an advance.")
+        return f"{customer['name']} owes nothing right now. Was this a sale?"
+    if d.type == "repayment" and d.amount_paise and d.amount_paise > bal:
+        paid = d.amount_paise
+        d.amount_paise = None
+        d.amount_candidates = [paid, bal]
+        d.missing.append("amount")
+        notes.append(f"{customer['name']} owes only {format_inr(bal)}. If {format_inr(paid)} is right, "
+                     f"the extra {format_inr(paid - bal)} becomes an advance.")
+        who = customer["name"]
+        return f"{who} owes {format_inr(bal)}. Did {who} pay {format_inr(paid)} or {format_inr(bal)}?"
+    return None
+
+
+def customer_card(conn: sqlite3.Connection, names: list[str], text: str) -> dict:
+    """'Add a new customer named Ravi': a card that only adds the customer, after a yes."""
+    if not names:
+        return {"kind": "not_understood", "transcript": text,
+                "text": "Please say the customer's name too, like “Add a new customer named Ravi”."}
+    if len(names) > 1:
+        return {"kind": "not_understood", "transcript": text,
+                "text": "Please add one customer at a time, like “Add a new customer named Ravi”."}
+    try:
+        name = ledger.clean_name(names[0])
+    except ledger.LedgerError as exc:
+        return {"kind": "not_understood", "transcript": text, "text": exc.message}
+    existing = ledger.find_customer(conn, name)
+    if existing:
+        bal = ledger.balance_of(conn, existing["id"])
+        owes = f" {existing['name']} owes you {format_inr(bal)}." if bal > 0 else ""
+        return {"kind": "answer", "intent": "customer_exists", "transcript": text,
+                "text": f"{existing['name']} is already in your khata, so I didn't add it again.{owes}"}
+    similar = ledger.similar_customers(conn, name)
+    notes = []
+    if similar:
+        others = " or ".join(c["name"] for c in similar)
+        notes.append(f"You already have {others}. Add {name} only if this is a different person.")
+        question = f"You already have {others}. Add {name} as a different customer?"
+    else:
+        question = f"Add {name} as a new customer? No money will be recorded."
+    return {"kind": "customer", "status": "ready", "customer_name": name, "similar_customers": similar,
+            "question": question, "notes": notes, "transcript": text}
+
+
 def interpret(conn: sqlite3.Connection, text: str) -> dict:
     text = (text or "").strip()
     if not text:
@@ -51,6 +111,9 @@ def interpret(conn: sqlite3.Connection, text: str) -> dict:
     if command or is_method_only(text):
         return {"kind": "command", "command": command or "answer", "text": COMMAND_TEXT[command or "answer"],
                 "transcript": text}
+    is_add, names = parse_new_customer(text)
+    if is_add:
+        return customer_card(conn, names, text)
     if looks_like_query(text):
         return answer_query(conn, text)
 
@@ -58,6 +121,7 @@ def interpret(conn: sqlite3.Connection, text: str) -> dict:
     d = parse_transaction(text, known)
     notes = list(d.notes)
 
+    question = None
     # "Suresh paid 500 through UPI": repayment if Suresh owes money, else a sale.
     if d.type is None and d.type_reason == "payment":
         customer = ledger.find_customer(conn, d.customer_name) if d.customer_name else None
@@ -66,12 +130,15 @@ def interpret(conn: sqlite3.Connection, text: str) -> dict:
             d.type = "repayment"
             notes.append(f"Recorded as a repayment because {customer['name']} owes {format_inr(bal)}. "
                          "Change it if this was a new sale.")
+        elif d.customer_name:
+            question = _check_money_received(conn, d, notes)  # unknown or owes nothing: ask
         else:
-            d.type = "sale"
-            if d.customer_name:
-                notes.append(f"{d.customer_name} has no outstanding udhaar, so this is recorded as a sale.")
+            d.type = "sale"  # "received 500 by UPI": a walk-in sale
         if "customer" in d.missing and d.type == "sale" and not d.name_candidates:
             d.missing.remove("customer")
+    # Any repayment, said or inferred: check it against the real balance
+    if d.type == "repayment" and question is None and d.customer_name and d.amount_paise:
+        question = _check_money_received(conn, d, notes)
 
     if d.type in ("credit", "repayment") and not d.customer_name and "customer" not in d.missing:
         d.missing.append("customer")
@@ -130,7 +197,7 @@ def interpret(conn: sqlite3.Connection, text: str) -> dict:
         "missing": missing,
         "amount_candidates": d.amount_candidates,
         "name_candidates": d.name_candidates if "customer" in missing else [],
-        "question": _question(missing, d, d.amount_candidates),
+        "question": question if question and missing else _question(missing, d, d.amount_candidates),
         "notes": notes,
         "transcript": text,
     }

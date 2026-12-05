@@ -55,7 +55,7 @@ def test_amount_over_limit_is_never_on_the_card(shop):
     assert r["draft"]["amount_paise"] is None and "amount" in r["missing"]
 
 
-@pytest.mark.parametrize("text", ["Suresh paid 300 UPI 2 days ago", "Ramesh 2 din pehle 300 udhaar"])
+@pytest.mark.parametrize("text", ["Ramesh paid 300 UPI 2 days ago", "Ramesh 2 din pehle 300 udhaar"])
 def test_days_count_is_not_an_amount(shop, text):
     assert interpret(shop, text)["draft"]["amount_paise"] == 30000
 

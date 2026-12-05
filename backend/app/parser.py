@@ -797,3 +797,53 @@ def looks_like_query(text: str) -> bool:
     actions = TOOK_WORDS | PAID_WORDS | GIVE_VERBS | REPAYMENT_WORDS | {"add", "record", "likh", "likho",
                                                                       "haaku", "haaki", "bari", "write"}
     return bool(words & PERIOD_WORDS) and not words & actions
+
+
+# ------------------------------------------------------- add a customer only --
+# "Add a new customer named Ravi", "Create customer Suresh", "naya customer Ravi jodo",
+# "hosa grahaka Ravi serisi", "ಹೊಸ ಗ್ರಾಹಕ ರವಿ ಸೇರಿಸಿ", "open a khata for Ravi".
+CUSTOMER_WORDS = {"customer", "customers", "grahak", "grahaka", "graahak", "graahaka", "ಗ್ರಾಹಕ",
+                  "ಗ್ರಾಹಕರು", "ಗ್ರಾಹಕರನ್ನು", "ಗ್ರಾಹಕರಾಗಿ", "ಗ್ರಾಹಕನಾಗಿ", "ಗ್ರಾಹಕಳಾಗಿ", "grahakaragi",
+                  "ಕಸ್ಟಮರ್", "ग्राहक", "khata", "khaata", "khaate",
+                  "khate", "ಖಾತೆ", "account"}
+CREATE_WORDS = {"add", "create", "new", "naya", "naye", "nayi", "nayaa", "hosa", "ಹೊಸ", "serisi",
+                "serisu", "serisbidi", "ಸೇರಿಸಿ", "ಸೇರಿಸು", "ಸೇರಿಸ್ಬಿಡಿ", "register", "banao", "bana",
+                "banado", "jodo", "jod", "open", "kholo", "khol", "tegi", "tegeyiri", "ತೆಗಿ", "ತೆರೆ",
+                "start", "make", "ಆಡ್"}
+_CUSTOMER_FILLER = {"named", "called", "name", "naam", "naamka", "hesaru", "hesarina", "ಹೆಸರು",
+                    "ಹೆಸರಿನ", "as", "a", "an", "for", "my", "to", "of", "ka", "ki", "ke", "ko", "the",
+                    "please", "do", "karo", "kar", "maadi", "madi", "maadu", "bidi", "ಮಾಡಿ", "ಮಾಡು",
+                    "ಬಿಡಿ", "ji", "ek", "ondu", "ಒಂದು", "in", "khata", "with", "person"}
+_KN_OBJECT_SUFFIXES = ("ಅವರನ್ನು", "ಯನ್ನು", "ವನ್ನು", "ನನ್ನು", "ಅನ್ನು", "ನ್ನು")
+
+
+def parse_new_customer(text: str) -> tuple[bool, list[str]]:
+    """(is_add_customer_command, names). Only when no amount and no entry word is present."""
+    norm = normalise(text)
+    tokens = tokenize(norm)
+    lows = [t.low for t in tokens]
+    words = set(lows)
+    if not (words & CUSTOMER_WORDS and words & CREATE_WORDS):
+        return False, []
+    if find_numbers(tokens):
+        return False, []
+    entry_words = CREDIT_WORDS | REPAYMENT_WORDS | SALE_WORDS | PAID_WORDS | TOOK_WORDS | GIVE_VERBS
+    if words & (entry_words - CUSTOMER_WORDS) or words & QUERY_WORDS - {"new"}:
+        return False, []
+    names: list[str] = []
+    for t in tokens:
+        if t.low in CUSTOMER_WORDS or t.low in CREATE_WORDS or t.low in _CUSTOMER_FILLER:
+            continue
+        word = t.raw[:-2] if t.low.endswith("'s") else t.raw
+        for suf in _KN_OBJECT_SUFFIXES:
+            if word.endswith(suf) and len(word) > len(suf) + 1:
+                word = word[: -len(suf)]
+                break
+        word = _strip_suffix(word)
+        if is_keyword(word.casefold()) or not _looks_like_name(word):
+            continue
+        names.append(word)
+    # "Ravi Kumar" is one name; "Ravi and Suresh" are two
+    if "and" in words or "mattu" in words or "aur" in words:
+        return True, names
+    return True, [" ".join(names)] if names else []

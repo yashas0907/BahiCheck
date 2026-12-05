@@ -130,7 +130,7 @@ describe("voice conversation", () => {
     expect(await screen.findByText("Which customer — Ramesh or Ramesh Kumar?")).toBeInTheDocument();
     expect(box).toHaveAttribute("placeholder", expect.stringMatching(/Type your answer/));
     await userEvent.type(box, "Ramesh Kumar{enter}");
-    expect(await screen.findByText("Add ₹100 to Ramesh Kumar's outstanding balance?")).toBeInTheDocument();
+    expect(await screen.findByText("Add new customer Ramesh Kumar and record ₹100 udhaar?")).toBeInTheDocument();
     expect(urls(calls, "/api/interpret")).toHaveLength(1);
     expect(urls(calls, "/api/interpret/reply")[0].body.pending.name_candidates).toEqual(["Ramesh", "Ramesh Kumar"]);
     expect(urls(calls, "/api/transactions")).toHaveLength(0);
@@ -299,7 +299,7 @@ describe("what BahiCheck says before asking to save", () => {
     mockFetch({ "/api/interpret": NEW });
     render(<Assistant onSaved={() => {}} notify={() => {}} />);
     await startVoiceCard("Rmesh took 300 on credit");
-    await waitFor(() => expect(spoken.at(-1)).toBe("Rmesh is a new customer. Add 300 rupees to Rmesh's outstanding balance?"));
+    await waitFor(() => expect(spoken.at(-1)).toBe("Add new customer Rmesh and record 300 rupees udhaar?"));
     cleanup();
   });
 
@@ -324,5 +324,96 @@ describe("what BahiCheck says before asking to save", () => {
     await startVoiceCard("Ramesh took 250 on credit yesterday");
     await waitFor(() => expect(spoken.at(-1)).toBe("Dated yesterday. Add 250 rupees to Ramesh's outstanding balance?"));
     cleanup();
+  });
+});
+
+describe("adding a customer by voice", () => {
+  const CUSTOMER = {
+    kind: "customer", status: "ready", customer_name: "Ravi", similar_customers: [], notes: [],
+    question: "Add Ravi as a new customer? No money will be recorded.", transcript: "Add a new customer named Ravi",
+  };
+  const CREATED = () => ({ status: 201, json: { customer: { id: 9, name: "Ravi", is_sample: false } } });
+
+  it("asks first, adds exactly one customer on a spoken yes, and records no money", async () => {
+    installRecognition();
+    const calls = mockFetch({
+      "/api/interpret/reply": { kind: "reply", action: "confirm" },
+      "/api/interpret": CUSTOMER,
+      "/api/customers": CREATED,
+    });
+    render(<Assistant onSaved={() => {}} notify={() => {}} />);
+    const first = await startVoiceCard("Add a new customer named Ravi");
+    expect(await screen.findByText("Add Ravi as a new customer? No money will be recorded.")).toBeInTheDocument();
+    expect(urls(calls, "/api/customers")).toHaveLength(0); // nothing before the yes
+    await waitForAutoListen(first);
+    say("yes");
+    expect(await screen.findByText("Customer added")).toBeInTheDocument();
+    expect(urls(calls, "/api/customers")).toHaveLength(1);
+    expect(urls(calls, "/api/customers")[0].body).toEqual({ name: "Ravi" });
+    expect(urls(calls, "/api/interpret/reply")[0].body.pending).toMatchObject({ kind: "customer", customer_name: "Ravi" });
+    expect(calls.some((c) => c.url.startsWith("/api/transactions"))).toBe(false);
+  });
+
+  it("a repeated yes or an undo afterwards changes nothing", async () => {
+    installRecognition();
+    const calls = mockFetch({
+      "/api/interpret": (b: any) => ({ json: b.text === "Add a new customer named Ravi" ? CUSTOMER : { kind: "command", command: b.text === "yes" ? "confirm" : "undo", text: "", transcript: b.text } }),
+      "/api/customers": CREATED,
+    });
+    render(<Assistant onSaved={() => {}} notify={() => {}} />);
+    const box = screen.getByRole("textbox", { name: /type an entry/i });
+    await userEvent.type(box, "Add a new customer named Ravi{enter}");
+    await userEvent.click(await screen.findByRole("button", { name: "Add Ravi" }));
+    expect(await screen.findByText("Customer added")).toBeInTheDocument();
+    await userEvent.type(box, "yes{enter}");
+    expect(await screen.findByText("Ravi is already in your khata. Nothing more was added.")).toBeInTheDocument();
+    await userEvent.type(box, "undo{enter}");
+    expect(await screen.findByText(/Ravi was added as a customer with no entries, so no money changed/)).toBeInTheDocument();
+    expect(urls(calls, "/api/customers")).toHaveLength(1);
+    expect(calls.some((c) => c.url.includes("/void"))).toBe(false); // never cancels an older entry instead
+  });
+
+  it("cancel adds nothing", async () => {
+    installRecognition();
+    const calls = mockFetch({ "/api/interpret/reply": { kind: "reply", action: "cancel" }, "/api/interpret": CUSTOMER });
+    render(<Assistant onSaved={() => {}} notify={() => {}} />);
+    const box = screen.getByRole("textbox", { name: /type an entry/i });
+    await userEvent.type(box, "Add a new customer named Ravi{enter}");
+    await screen.findByRole("button", { name: "Add Ravi" });
+    await userEvent.type(box, "beda{enter}");
+    expect(await screen.findByText("Cancelled. Nothing was saved.")).toBeInTheDocument();
+    expect(urls(calls, "/api/customers")).toHaveLength(0);
+  });
+
+  it("an already-existing name is reported, not duplicated", async () => {
+    installRecognition();
+    mockFetch({
+      "/api/interpret": CUSTOMER,
+      "/api/customers": () => ({ status: 409, json: { error: "customer_exists", message: "Ravi is already in your khata.", customer: { id: 4, name: "Ravi", is_sample: false } } }),
+    });
+    render(<Assistant onSaved={() => {}} notify={() => {}} />);
+    await userEvent.type(screen.getByRole("textbox", { name: /type an entry/i }), "Add a new customer named Ravi{enter}");
+    await userEvent.click(await screen.findByRole("button", { name: "Add Ravi" }));
+    expect(await screen.findByText("Already in your khata")).toBeInTheDocument();
+  });
+});
+
+describe("spoken checks before a payment is saved", () => {
+  it("says when a repayment leaves an advance, and names a look-alike customer", async () => {
+    const spoken: string[] = [];
+    (window as any).SpeechSynthesisUtterance = class { text: string; lang = ""; rate = 1; voice = null; onstart: any = null; onend: any = null; onerror: any = null; constructor(t: string) { this.text = t; } };
+    (window as any).speechSynthesis = { speak: (u: any) => spoken.push(u.text), cancel: () => {}, getVoices: () => [] };
+    installRecognition();
+    const ADV = { ...READY_UPI, draft: { ...READY_UPI.draft, amount_paise: 50000, current_balance_paise: 25000, new_balance_paise: -25000 } };
+    const LOOK = { ...READY_CREDIT, draft: { ...READY_CREDIT.draft, customer_name: "Laxmi", is_new_customer: true, similar_customers: [{ id: 2, name: "Lakshmi" }], amount_paise: 10000 } };
+    mockFetch({ "/api/interpret": (b: any) => ({ json: b.text.startsWith("Suresh") ? ADV : LOOK }) });
+    render(<Assistant onSaved={() => {}} notify={() => {}} />);
+    await startVoiceCard("Suresh paid 500 by UPI");
+    await waitFor(() => expect(spoken.at(-1)).toBe("This leaves 250 rupees as an advance. Record 500 rupees UPI repayment from Suresh?"));
+    await userEvent.click(screen.getByRole("button", { name: /cancel/i }));
+    await startVoiceCard("Laxmi took 100 on credit");
+    await waitFor(() => expect(spoken.at(-1)).toBe("You already have Lakshmi. Add new customer Laxmi and record 100 rupees udhaar?"));
+    delete (window as any).speechSynthesis;
+    delete (window as any).SpeechSynthesisUtterance;
   });
 });

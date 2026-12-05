@@ -98,17 +98,22 @@ def test_yesterday_period(conn):
 
 def test_interpret_routes_payment_to_repayment_when_owing(conn):
     add(conn, type="credit", amount_paise=25000, customer_name="Suresh")
-    r = interpret(conn, "Suresh paid 500 rupees through UPI")
+    r = interpret(conn, "Suresh paid 200 rupees through UPI")
     assert r["kind"] == "transaction" and r["status"] == "ready"
     assert r["draft"]["type"] == "repayment"
-    assert r["draft"]["new_balance_paise"] == -25000
+    assert r["draft"]["new_balance_paise"] == 5000
+    # more than is owed is asked about, never silently turned into an advance
+    r = interpret(conn, "Suresh paid 500 rupees through UPI")
+    assert r["status"] == "needs_clarification" and r["amount_candidates"] == [50000, 25000]
 
 
 def test_interpret_routes_payment_to_sale_when_not_owing(conn):
     add(conn, type="credit", amount_paise=100, customer_name="Suresh")
     add(conn, type="repayment", method="cash", amount_paise=100, customer_name="Suresh")
     r = interpret(conn, "Suresh paid 500 rupees through UPI")
-    assert r["draft"]["type"] == "sale"
+    # owes nothing: asked whether it was a sale, not silently recorded as one
+    assert r["status"] == "needs_clarification" and r["draft"]["type"] is None
+    assert r["question"] == "Suresh owes nothing right now. Was this a sale?"
 
 
 def test_interpret_unclear_never_saves(conn):

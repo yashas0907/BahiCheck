@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from .db import write_tx
 from .money import AmountError, format_inr, validate_paise
 from .timeutil import iso_ist, now_utc, period_range, to_ts
-from .translit import phonetic_key, same_script
+from .translit import phonetic_key
 
 TXN_TYPES = ("credit", "repayment", "sale")
 METHODS = ("credit", "cash", "upi")
@@ -90,14 +90,21 @@ def similar_customers(conn: sqlite3.Connection, name: str, limit: int = 3) -> li
         return []
     customers = all_customers(conn)
     keys = {c["name"].casefold(): c for c in customers}
-    matches = difflib.get_close_matches(key, list(keys), n=limit, cutoff=0.7)
+    matches = difflib.get_close_matches(key, list(keys), n=limit, cutoff=0.8)
     out = [keys[m] for m in matches if m != key]
-    # The same name written in the other script (ರಮೇಶ್ / Ramesh)
+    # The same-sounding name in either script (ರಮೇಶ್ / Ramesh, Laxmi / Lakshmi). Only ever a
+    # suggestion shown to the shopkeeper; two customers are never merged.
     pk = phonetic_key(name)
     for c in customers:
-        other_script = not same_script(c["name"], name)
-        if len(out) < limit and c not in out and other_script and len(pk) >= 3 \
+        if len(out) < limit and c not in out and c["name"].casefold() != key and len(pk) >= 3 \
                 and phonetic_key(c["name"]) == pk:
+            out.append(c)
+    # "Ramesh Kumar" when "Ramesh" is saved (or the other way round)
+    words = set(key.split())
+    for c in customers:
+        other = set(c["name"].casefold().split())
+        if len(out) < limit and c not in out and other != words and (words & other) \
+                and (len(words) > 1 or len(other) > 1):
             out.append(c)
     return out
 
@@ -109,6 +116,21 @@ def _create_customer(conn: sqlite3.Connection, name: str, is_sample: bool = Fals
         (display, display.casefold(), int(is_sample), to_ts(now_utc())),
     )
     return {"id": cur.lastrowid, "name": display, "is_sample": is_sample}
+
+
+def create_customer(conn: sqlite3.Connection, name: str) -> dict:
+    """Add a customer with no entries (no zero-value transaction is ever written).
+
+    An existing customer with the same name is never duplicated: that is a 409 carrying the
+    existing customer, so a repeated "yes" is harmless.
+    """
+    display = clean_name(name)
+    with write_tx(conn):
+        existing = find_customer(conn, display)
+        if existing:
+            raise LedgerError(f"{existing['name']} is already in your khata.", "customer_exists", 409,
+                              {"customer": existing})
+        return _create_customer(conn, display)
 
 
 # ------------------------------------------------------------- transactions --
@@ -241,7 +263,8 @@ def preview(conn: sqlite3.Connection, t: TxnInput) -> dict:
             warnings.append("Repayment is more than the outstanding amount; the extra becomes an advance.")
     dup = possible_duplicate(conn, t, customer)
     if dup:
-        when = "just now" if dup["minutes_ago"] < 1 else             f"{dup['minutes_ago']} minute{'s' if dup['minutes_ago'] != 1 else ''} ago"
+        mins = dup["minutes_ago"]
+        when = "just now" if mins < 1 else f"{mins} minute{'s' if mins != 1 else ''} ago"
         warnings.insert(0, f"This looks like a repeat: the same {_entry_label(t)} was saved {when} "
                            f"(entry #{dup['id']}). Save it again only if it is a separate entry.")
     return {

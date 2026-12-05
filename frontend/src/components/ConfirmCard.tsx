@@ -36,9 +36,15 @@ interface Props {
 
 const spoken = (m: Method | null) => (m === "cash" ? " cash" : m === "upi" ? " UPI" : "");
 
-export function confirmQuestion(f: { type: TxnType | null; method: Method | null; amount_paise: number | null; customer: string }): string {
+export function confirmQuestion(f: { type: TxnType | null; method: Method | null; amount_paise: number | null; customer: string; isNew?: boolean }): string {
   const amt = f.amount_paise ? formatINR(f.amount_paise) : "this amount";
   const who = f.customer.trim();
+  if (f.isNew && who) {
+    // The customer is created only together with this entry, after a yes.
+    if (f.type === "credit") return `Add new customer ${who} and record ${amt} udhaar?`;
+    if (f.type === "repayment") return `Add new customer ${who} and record ${amt}${spoken(f.method)} paid in advance?`;
+    if (f.type === "sale") return `Add new customer ${who} and record a ${amt}${spoken(f.method)} sale?`;
+  }
   if (f.type === "credit") return `Add ${amt} to ${who || "this customer"}'s outstanding balance?`;
   if (f.type === "repayment") return `Record ${amt}${spoken(f.method)} repayment from ${who || "this customer"}?`;
   if (f.type === "sale") return `Record a ${amt}${spoken(f.method)} sale${who ? ` to ${who}` : ""}?`;
@@ -150,7 +156,7 @@ export default function ConfirmCard({ result, source, onSaved, onCancel, handleR
   const question = repeat
     ? "This looks like a repeat. Save it again as a separate entry?"
     : complete
-    ? confirmQuestion({ type: f.type, method: f.method, amount_paise: amountPaise, customer: f.customer })
+    ? confirmQuestion({ type: f.type, method: f.method, amount_paise: amountPaise, customer: f.customer, isNew: !!preview?.is_new_customer })
     : result?.question && result.status === "needs_clarification" && missing.length
       ? result.question
       : missing.includes("type")
