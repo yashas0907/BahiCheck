@@ -108,7 +108,10 @@ def test_paid_alone_defers_type_to_balance():
 
 
 def test_yesterday_flag():
-    assert parse_transaction("Ramesh took 100 on credit yesterday", KNOWN).yesterday
+    from datetime import timedelta
+    from app.dates import today_ist
+    d = parse_transaction("Ramesh took 100 on credit yesterday", KNOWN)
+    assert d.date_status == "date" and d.day == today_ist() - timedelta(days=1)
 
 
 @pytest.mark.parametrize("text", [

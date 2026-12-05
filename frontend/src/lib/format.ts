@@ -69,3 +69,29 @@ export function initials(name: string | null | undefined): string {
   const parts = name.trim().split(/\s+/);
   return (parts[0][0] + (parts[1]?.[0] ?? "")).toUpperCase();
 }
+
+/** An entry's date for the confirmation card, in India time: "Today · Sat 5 Dec", "Thu 3 Dec". null = today. */
+export function entryDateLabel(iso: string | null, now = new Date()): string {
+  const d = iso ? new Date(iso) : now;
+  const short = new Intl.DateTimeFormat("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "Asia/Kolkata" }).format(d);
+  const k = dayKey(d);
+  if (k === dayKey(now)) return `Today · ${short}`;
+  if (k === dayKey(new Date(now.getTime() - 86_400_000))) return `Yesterday · ${short}`;
+  return short;
+}
+
+/** "Thursday 3 December": how a non-today date is said aloud. */
+export function spokenDate(iso: string, now = new Date()): string {
+  const d = new Date(iso);
+  if (dayKey(d) === dayKey(new Date(now.getTime() - 86_400_000))) return "yesterday";
+  return new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Kolkata" }).format(d);
+}
+
+export function isTodayIST(iso: string | null, now = new Date()): boolean {
+  return !iso || dayKey(new Date(iso)) === dayKey(now);
+}
+
+/** The stored time for an India calendar day "YYYY-MM-DD": null (= now) for today, else midday IST. */
+export function occurredAtForDay(key: string, now = new Date()): string | null {
+  return key === dayKey(now) ? null : `${key}T12:00:00+05:30`;
+}

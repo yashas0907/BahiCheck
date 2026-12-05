@@ -20,7 +20,10 @@ from datetime import datetime
 from decimal import Decimal
 from types import SimpleNamespace
 
+from .timeutil import IST
+
 from . import ledger
+from .dates import blank, find_date, label as date_label, occurred_at_for
 from .money import format_inr
 from .parser import (CASH_WORDS, CREDIT_WORDS, CURRENCY, INTERROGATIVES, ITEMS, QUERY_STARTERS, NEGATIVE_WORDS, QUANTITY_UNITS, REPAYMENT_WORDS,
                      SALE_WORDS, UNCERTAIN_AMOUNT_WORDS, UPI_PHRASES, UPI_WORDS, _looks_like_name,
@@ -105,6 +108,8 @@ def build_result(conn: sqlite3.Connection, fields: dict, *, transcript: str, not
         missing.append("type")
     if typ in ("repayment", "sale") and method is None:
         missing.append("method")
+    if fields.get("date_missing"):
+        missing.append("date")
     draft = {
         "type": typ, "method": method, "amount_paise": amount, "customer_name": customer,
         "description": fields.get("description"), "occurred_at": fields.get("occurred_at"),
@@ -162,13 +167,24 @@ def interpret_reply(conn: sqlite3.Connection, text: str, pending: dict) -> dict:
         name = pending.get("customer_name") or "this customer"
         return _unclear(f"Say “yes” to add {name}, or “cancel”.", pending)
 
+    # A date ("yesterday", "3 December") is read first so its numbers are never an amount.
+    when = find_date(norm)
+    if when.status == "unclear":
+        return _unclear(when.note or "I couldn't tell the day.", pending)
+    if when.spans:
+        tokens = tokenize(blank(norm, when.spans))
+        lows = [t.low for t in tokens]
+        lowset = set(lows)
+
     # A question is not an answer, even if it names a customer or an amount.
-    if lows[0] in QUERY_STARTERS or " ".join(lows[:2]) in QUERY_STARTERS or lowset & INTERROGATIVES:
+    if lows and (lows[0] in QUERY_STARTERS or " ".join(lows[:2]) in QUERY_STARTERS or lowset & INTERROGATIVES):
         return _unclear("Let's finish this entry first. Say “yes” to save it or “cancel”.", pending)
 
     patch: dict = {}
     notes: list[str] = []
     missing = set(pending.get("missing") or [])
+    if when.status == "date":
+        patch["occurred_at"] = occurred_at_for(when.day).isoformat()
 
     # ---- cash / UPI
     upi = bool(lowset & UPI_WORDS) or _phrase_in(low, UPI_PHRASES)
@@ -242,6 +258,7 @@ def interpret_reply(conn: sqlite3.Connection, text: str, pending: dict) -> dict:
         fields = {k: pending.get(k) for k in ("type", "method", "amount_paise", "customer_name",
                                               "description", "occurred_at")}
         fields.update(patch)
+        fields["date_missing"] = "date" in missing and "occurred_at" not in patch
         result = build_result(conn, fields, transcript=pending.get("transcript") or text, notes=notes,
                               name_candidates=list(pending.get("name_candidates") or []),
                               amount_candidates=list(pending.get("amount_candidates") or []))
@@ -265,4 +282,6 @@ def _describe(patch: dict) -> str:
         parts.append("paid by " + ("UPI" if patch["method"] == "upi" else "cash"))
     if "customer_name" in patch:
         parts.append(f"customer {patch['customer_name']}")
+    if "occurred_at" in patch:
+        parts.append("dated " + date_label(datetime.fromisoformat(patch["occurred_at"]).astimezone(IST).date()))
     return ", ".join(parts)

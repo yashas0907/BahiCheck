@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AlertTriangle, CheckCircle2, Info, Keyboard, Loader2, Mic, MicOff, PenLine, RotateCcw, Send, Square, Undo2 } from "lucide-react";
 import { api, ApiError, type CustomerResult, type InterpretResult, type TransactionResult } from "../lib/api";
-import { formatINR, TYPE_LABEL } from "../lib/format";
+import { formatINR, isTodayIST, spokenDate, TYPE_LABEL } from "../lib/format";
 import { LANGUAGES, micPermissionState, SPEECH_ERROR_MESSAGES, useSpeechRecognition } from "../lib/speech";
 import { useVoiceReplies } from "../lib/voiceReplies";
 import VoiceControls from "../components/VoiceControls";
@@ -68,8 +68,7 @@ function cardPrompt(r: TransactionResult | CustomerResult): string {
   let before = "";
   if (d.is_new_customer && d.similar_customers.length) before += `You already have ${d.similar_customers.map((c) => c.name).join(" or ")}. `;
   if (d.type === "repayment" && d.new_balance_paise !== null && d.new_balance_paise < 0) before += `This leaves ${formatINR(-d.new_balance_paise)} as an advance. `;
-  if (d.occurred_at && new Date(d.occurred_at).toDateString() !== new Date().toDateString()) before += "Dated yesterday. ";
-  else if (r.notes.some((n) => n.includes("dated today"))) before += "This will be dated today. ";
+  if (!isTodayIST(d.occurred_at)) before += `Dated ${spokenDate(d.occurred_at!)}. `;
   return before + confirmQuestion({ type: d.type, method: d.method, amount_paise: d.amount_paise, customer: d.customer_name ?? "", isNew: d.is_new_customer });
 }
 

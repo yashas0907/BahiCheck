@@ -92,6 +92,23 @@ describe("Assistant", () => {
     expect(calls.some((c) => c.url === "/api/transactions")).toBe(false);
   });
 
+  it("shows the entry date with its weekday, and a needed date blocks saving until picked", async () => {
+    const NEEDS_DATE = { ...READY, status: "needs_clarification", missing: ["date"],
+      question: "Which day was this? Say today, yesterday, or a date like 3 December." };
+    const calls = mockFetch({ "/api/interpret": NEEDS_DATE, "/api/transactions/preview": READY.draft, "/api/transactions": () => ({ status: 201, json: { transaction: savedTxn, duplicate: false, customer_balance_paise: 80000 } }) });
+    render(<Assistant onSaved={() => {}} notify={() => {}} />);
+    await userEvent.type(screen.getByLabelText(/type an entry or question/i), "Ramesh took 250 on credit last week{enter}");
+    expect(await screen.findByText("Date needed")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /confirm & save/i })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Yesterday" }));
+    expect(screen.getByTestId("entry-date")).toHaveTextContent(/Yesterday · /);
+    await waitFor(() => expect(screen.getByRole("button", { name: /confirm & save/i })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: /confirm & save/i }));
+    const save = await waitFor(() => { const c = calls.find((x) => x.url === "/api/transactions"); expect(c).toBeTruthy(); return c!; });
+    const y = new Date(Date.now() - 86_400_000).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    expect(save.body.occurred_at).toBe(`${y}T12:00:00+05:30`);
+  });
+
   it("shows the server error and does not claim success when saving fails", async () => {
     mockFetch({
       "/api/interpret": READY,

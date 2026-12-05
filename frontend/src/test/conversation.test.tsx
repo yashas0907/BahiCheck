@@ -303,15 +303,30 @@ describe("what BahiCheck says before asking to save", () => {
     cleanup();
   });
 
-  it("says when a spoken date could not be used, and does not claim yesterday for today", async () => {
+  it("says an older date with its weekday, and never claims a date for today's entry", async () => {
     const spoken = installSpeech();
     installRecognition();
-    const TODAY = { ...READY_CREDIT, draft: { ...READY_CREDIT.draft, occurred_at: new Date().toISOString() },
-      notes: ["I can only date an entry today or yesterday from speech, so this will be dated today. Cancel it if that is wrong."] };
-    mockFetch({ "/api/interpret": TODAY });
+    const old = new Date(Date.now() - 3 * 86_400_000);
+    const day = new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Kolkata" }).format(old);
+    mockFetch({ "/api/interpret": { ...READY_CREDIT, draft: { ...READY_CREDIT.draft, occurred_at: old.toISOString() } } });
+    render(<Assistant onSaved={() => {}} notify={() => {}} />);
+    await startVoiceCard("Ramesh took 250 on credit three days ago");
+    await waitFor(() => expect(spoken.at(-1)).toBe(`Dated ${day}. Add 250 rupees to Ramesh's outstanding balance?`));
+    cleanup();
+  });
+
+  it("an unclear date is asked about, not dated today", async () => {
+    const spoken = installSpeech();
+    installRecognition();
+    const NEEDS_DATE = { ...READY_CREDIT, status: "needs_clarification", missing: ["date"],
+      question: "Which day was this? Say today, yesterday, or a date like 3 December." };
+    const calls = mockFetch({ "/api/interpret": NEEDS_DATE });
     render(<Assistant onSaved={() => {}} notify={() => {}} />);
     await startVoiceCard("Ramesh took 250 on credit last week");
-    await waitFor(() => expect(spoken.at(-1)).toBe("This will be dated today. Add 250 rupees to Ramesh's outstanding balance?"));
+    await waitFor(() => expect(spoken.at(-1)).toContain("Which day was this?"));
+    expect(screen.getByTestId("entry-date")).toHaveTextContent("Date needed");
+    expect(screen.getByRole("button", { name: /confirm & save/i })).toBeDisabled();
+    expect(urls(calls, "/api/transactions")).toHaveLength(0);
     cleanup();
   });
 

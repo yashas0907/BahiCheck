@@ -1,7 +1,7 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
-import { AlertTriangle, Check, Info, Loader2, Pencil, UserPlus, X } from "lucide-react";
+import { AlertTriangle, CalendarDays, Check, Info, Loader2, Pencil, UserPlus, X } from "lucide-react";
 import { api, ApiError, newRequestId, type Draft, type Method, type Pending, type Transaction, type TransactionResult, type TxnType } from "../lib/api";
-import { formatINR, METHOD_LABEL, paiseToRupeeInput, rupeesToPaise, TYPE_LABEL } from "../lib/format";
+import { dayKey, entryDateLabel, formatINR, METHOD_LABEL, occurredAtForDay, paiseToRupeeInput, rupeesToPaise, TYPE_LABEL } from "../lib/format";
 
 interface Fields {
   type: TxnType | null;
@@ -71,7 +71,13 @@ export default function ConfirmCard({ result, source, onSaved, onCancel, handleR
   const [saveError, setSaveError] = useState<string | null>(null);
   const requestId = useRef(newRequestId());
   const firstRun = useRef(true);
-  const occurredAt = result?.draft.occurred_at ?? null;
+  // The entry's date: null = today. "date" missing = BahiCheck heard a day it couldn't pin down.
+  const [occurredAt, setOccurredAt] = useState<string | null>(result?.draft.occurred_at ?? null);
+  const [dateNeeded, setDateNeeded] = useState(!!result?.missing.includes("date"));
+  const pickDate = (iso: string | null) => (setOccurredAt(iso), setDateNeeded(false));
+  const todayKey = dayKey(new Date());
+  const yesterdayKey = dayKey(new Date(Date.now() - 86_400_000));
+  const minKey = dayKey(new Date(Date.now() - 365 * 86_400_000));
 
   const amountPaise = rupeesToPaise(f.amount);
   const needsCustomer = f.type === "credit" || f.type === "repayment";
@@ -82,8 +88,9 @@ export default function ConfirmCard({ result, source, onSaved, onCancel, handleR
     if (!amountPaise) m.push("amount");
     if (needsCustomer && !f.customer.trim()) m.push("customer");
     if (needsMethod && f.method !== "cash" && f.method !== "upi") m.push("method");
+    if (dateNeeded) m.push("date");
     return m;
-  }, [f, amountPaise, needsCustomer, needsMethod]);
+  }, [f, amountPaise, needsCustomer, needsMethod, dateNeeded]);
   const complete = missing.length === 0;
 
   // Re-validate with the server whenever a complete draft changes.
@@ -118,7 +125,7 @@ export default function ConfirmCard({ result, source, onSaved, onCancel, handleR
       clearTimeout(t);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [f.type, f.method, amountPaise, f.customer, f.description, complete]);
+  }, [f.type, f.method, amountPaise, f.customer, f.description, complete, occurredAt]);
 
   const set = (patch: Partial<Fields>) => setF((prev) => {
     const next = { ...prev, ...patch };
@@ -165,7 +172,9 @@ export default function ConfirmCard({ result, source, onSaved, onCancel, handleR
           ? "How many rupees?"
           : missing.includes("customer")
             ? "Which customer is this for?"
-            : "Was it paid by cash or UPI?";
+            : missing.includes("method")
+              ? "Was it paid by cash or UPI?"
+              : "Which day was this? Say today, yesterday, or a date like 3 December.";
 
   const savingRef = useRef(false);
   savingRef.current = saving;
@@ -226,6 +235,9 @@ export default function ConfirmCard({ result, source, onSaved, onCancel, handleR
               {preview?.is_new_customer && <span className="badge badge-new">New customer</span>}
             </div>
             {f.description && <div className="confirm-items">Items: {f.description}</div>}
+            <div className="confirm-items" data-testid="entry-date">
+              <CalendarDays size={14} style={{ verticalAlign: "-2px" }} /> {dateNeeded ? <span className="missing">Date needed</span> : entryDateLabel(occurredAt)}
+            </div>
           </div>
         )}
 
@@ -266,6 +278,18 @@ export default function ConfirmCard({ result, source, onSaved, onCancel, handleR
               </div>
             )}
             <div className="field">
+              <label htmlFor="when">Date</label>
+              <input
+                id="when"
+                className="input"
+                type="date"
+                value={dateNeeded ? "" : occurredAt ? dayKey(new Date(occurredAt)) : todayKey}
+                min={minKey}
+                max={todayKey}
+                onChange={(e) => e.target.value && e.target.value <= todayKey && e.target.value >= minKey && pickDate(occurredAtForDay(e.target.value))}
+              />
+            </div>
+            <div className="field">
               <label htmlFor="desc">Items / note (optional)</label>
               <input id="desc" className="input" value={f.description} onChange={(e) => set({ description: e.target.value })} placeholder="e.g. rice, oil" maxLength={120} />
             </div>
@@ -304,6 +328,19 @@ export default function ConfirmCard({ result, source, onSaved, onCancel, handleR
                   {t === "credit" ? "Udhaar" : TYPE_LABEL[t]}
                 </button>
               ))}
+            {missing.includes("date") && (
+              <>
+                <button className="chip" onClick={() => pickDate(null)}>
+                  Today
+                </button>
+                <button className="chip" onClick={() => pickDate(occurredAtForDay(yesterdayKey))}>
+                  Yesterday
+                </button>
+                <button className="chip" onClick={() => setEditing(true)}>
+                  <CalendarDays size={14} /> Pick a date
+                </button>
+              </>
+            )}
             {!missing.includes("type") && missing.includes("method") &&
               (["cash", "upi"] as Method[]).map((m) => (
                 <button key={m} className="chip" onClick={() => set({ method: m })}>

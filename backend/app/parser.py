@@ -14,8 +14,10 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal
 
+from .dates import blank, find_date
 from .money import MAX_AMOUNT_PAISE
 from .translit import has_kannada, phonetic_key, same_script
 
@@ -147,11 +149,6 @@ PAST_ACTION_WORDS = (REPAYMENT_WORDS | {"took", "taken", "paid", "gave", "given"
                                         "received", "got", "sent", "transferred", "liya", "liye",
                                         "diya", "diye", "tagondru", "tagondu", "kotta", "kottu"}
                      ) - {"repay", "repays"}
-# Dates BahiCheck cannot set from speech (it dates entries today or yesterday only)
-OTHER_DATE_WORDS = {"parso", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
-                    "sunday", "ago", "pehle", "pahle", "munche", "hinde", "monne", "ಮೊನ್ನೆ"}
-OTHER_DATE_PHRASES = ("day before yesterday", "last week", "last month", "this week", "this month",
-                      "kal se pehle")
 # 10 or more digits in one word is a phone number, not an amount
 PHONE_RE = re.compile(r"\+?\d{10,13}")
 
@@ -278,7 +275,8 @@ class ParsedDraft:
     method: str | None = None
     customer_name: str | None = None
     description: str | None = None
-    yesterday: bool = False
+    date_status: str = "none"   # "none" | "date" | "unclear" (see dates.py)
+    day: date | None = None
     type_reason: str | None = None  # "payment" when only "paid" was heard
     amount_candidates: list[int] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
@@ -620,7 +618,12 @@ def parse_transaction(text: str, known_customers: list[str]) -> ParsedDraft:
     d = ParsedDraft()
     norm = normalise(text)
     low_text = norm.casefold()
-    tokens = tokenize(norm)
+    # The date is read first and its words removed, so "3 December" never becomes ₹3.
+    when = find_date(norm)
+    d.date_status, d.day = when.status, when.day
+    if when.status == "unclear" and when.note:
+        d.notes.append(when.note)
+    tokens = tokenize(blank(norm, when.spans))
     lows = [t.low for t in tokens]
     lowset = set(lows)
     known_parts = {p for n in known_customers for p in n.casefold().split()}
@@ -762,13 +765,7 @@ def parse_transaction(text: str, known_customers: list[str]) -> ParsedDraft:
     elif d.type in ("credit", "repayment"):
         d.missing.append("customer")
 
-    # ----- date & description
-    later = {"tomorrow", "naale", "nale", "ನಾಳೆ"}
-    other_date = bool(lowset & (OTHER_DATE_WORDS | later)) or _phrase_in(low_text, OTHER_DATE_PHRASES)
-    d.yesterday = bool(lowset & YESTERDAY_WORDS) and not other_date
-    if other_date:
-        d.notes.append("I can only date an entry today or yesterday from speech, so this will be "
-                       "dated today. Cancel it if that is wrong.")
+    # ----- description
     items = []
     for t in tokens:
         if t.low in ITEMS and t.low not in ("items", "stuff", "goods") and t.low not in items:

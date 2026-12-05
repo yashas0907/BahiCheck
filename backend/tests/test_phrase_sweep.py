@@ -80,15 +80,19 @@ def test_something_that_happened_plus_a_promise(shop, text, typ):
 # ------------------------------------------------------- dates are honest --
 
 @pytest.mark.parametrize("text", ["Ramesh took 300 on credit last week",
-                                  "Ramesh paid 200 cash day before yesterday",
                                   "Ramesh took 300 on credit tomorrow"])
-def test_unsupported_dates_are_dated_today_and_said_so(shop, text):
-    from datetime import datetime
-    from app.timeutil import IST
+def test_unclear_dates_are_asked_never_dated_today(shop, text):
     r = interpret(shop, text)
-    when = r["draft"]["occurred_at"]
-    assert when is None or datetime.fromisoformat(when).date() == datetime.now(IST).date()
-    assert any("dated today" in n for n in r["notes"])
+    assert r["status"] == "needs_clarification" and "date" in r["missing"]
+    assert r["question"] == "Which day was this? Say today, yesterday, or a date like 3 December."
+
+
+def test_day_before_yesterday_is_dated_correctly(shop):
+    from datetime import datetime, timedelta
+    from app.timeutil import IST
+    r = interpret(shop, "Ramesh paid 200 cash day before yesterday")
+    when = datetime.fromisoformat(r["draft"]["occurred_at"]).astimezone(IST).date()
+    assert r["status"] == "ready" and when == datetime.now(IST).date() - timedelta(days=2)
 
 
 def test_yesterday_still_works(shop):

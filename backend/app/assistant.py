@@ -3,14 +3,13 @@ answer computed from the ledger. Nothing here writes to the database."""
 from __future__ import annotations
 
 import sqlite3
-from datetime import timedelta
 
 from . import ledger
 from .money import format_inr
 from .conversation import classify_command, is_method_only
 from .parser import looks_like_query, parse_new_customer, parse_transaction
 from .queries import answer_query
-from .timeutil import now_utc
+from .dates import label as date_label, occurred_at_for, today_ist
 
 COMMAND_TEXT = {
     "confirm": "There is nothing waiting to be confirmed. Say an entry, like “Ramesh took 250 rupees on credit”.",
@@ -18,6 +17,7 @@ COMMAND_TEXT = {
     "undo": "Undo the last entry.",
     "answer": "Nothing is waiting for an answer. Say the whole entry, like “Suresh paid 500 rupees by UPI”.",
 }
+DATE_QUESTION = "Which day was this? Say today, yesterday, or a date like 3 December."
 TYPE_LABELS = {"credit": "udhaar (credit)", "repayment": "repayment", "sale": "sale"}
 
 
@@ -37,6 +37,8 @@ def _question(missing: list[str], draft, amount_candidates: list[int]) -> str:
         return "Is this udhaar (credit), a repayment, or a cash/UPI sale?"
     if "method" in missing:
         return "Was it paid by cash or UPI?"
+    if "date" in missing:
+        return DATE_QUESTION
     return ""
 
 
@@ -158,17 +160,21 @@ def interpret(conn: sqlite3.Connection, text: str) -> dict:
         "warnings": [],
         "possible_duplicate": None,
     }
-    if d.yesterday:
-        draft["occurred_at"] = (now_utc() - timedelta(days=1)).isoformat()
-        notes.append("Dated yesterday, as you said.")
+    when = None
+    if d.date_status == "date" and d.day != today_ist():
+        when = occurred_at_for(d.day)
+        draft["occurred_at"] = when.isoformat()
+        notes.append(f"Dated {date_label(d.day)}, as you said.")
 
     missing = list(dict.fromkeys(d.missing))
+    if d.date_status == "unclear":
+        missing.append("date")  # never quietly dated today
     if not missing:
         try:
             prev = ledger.preview(conn, ledger.TxnInput(
                 type=d.type, amount_paise=d.amount_paise, method=d.method,
                 customer_name=d.customer_name, description=d.description,
-                occurred_at=(now_utc() - timedelta(days=1)) if d.yesterday else None,
+                occurred_at=when,
             ))
             draft.update(prev)
         except ledger.LedgerError as exc:
