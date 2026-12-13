@@ -5,7 +5,7 @@ import { formatINR, isTodayIST, spokenDate, TYPE_LABEL } from "../lib/format";
 import { LANGUAGES, micPermissionState, SPEECH_ERROR_MESSAGES, useSpeechRecognition } from "../lib/speech";
 import { useVoiceReplies } from "../lib/voiceReplies";
 import VoiceControls from "../components/VoiceControls";
-import ConfirmCard, { confirmQuestion, type ConfirmHandle, type SavedInfo } from "../components/ConfirmCard";
+import ConfirmCard, { advanceLine, confirmQuestion, UNKNOWN_SAVE, type ConfirmHandle, type SavedInfo } from "../components/ConfirmCard";
 import AnswerCard from "../components/AnswerCard";
 import CustomerCard, { type AddedCustomer } from "../components/CustomerCard";
 import { navigate } from "../lib/nav";
@@ -57,17 +57,19 @@ function savedSentence(s: SavedInfo): string {
   return line;
 }
 
+const STILL_SAVING = "Already saving this entry. I'll tell you the result, and you can undo it after that.";
+const UNKNOWN_CLOSED = "I couldn't confirm whether that entry was saved. Check History before entering it again.";
 const REPEAT_LINE = "This looks like a repeat of an entry saved a moment ago. Save it again only if it is a separate entry.";
 
 /** What BahiCheck asks about a card: the open question, or "save this?". */
 function cardPrompt(r: TransactionResult | CustomerResult): string {
   if (r.kind === "customer" || r.status !== "ready") return r.question;
   const d = r.draft;
-  if (d.possible_duplicate) return REPEAT_LINE;
+  if (d.possible_duplicate) return advanceLine(d) + REPEAT_LINE;
   // Things a listener must hear before saying "yes": a look-alike name, an advance, the date.
   let before = "";
   if (d.is_new_customer && d.similar_customers.length) before += `You already have ${d.similar_customers.map((c) => c.name).join(" or ")}. `;
-  if (d.type === "repayment" && d.new_balance_paise !== null && d.new_balance_paise < 0) before += `This leaves ${formatINR(-d.new_balance_paise)} as an advance. `;
+  before += advanceLine(d);
   if (!isTodayIST(d.occurred_at)) before += `Dated ${spokenDate(d.occurred_at!)}. `;
   return before + confirmQuestion({ type: d.type, method: d.method, amount_paise: d.amount_paise, customer: d.customer_name ?? "", isNew: d.is_new_customer });
 }
@@ -209,7 +211,8 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
     [lang, say, sayCard],
   );
 
-  function cancelCard(message = "Cancelled. Nothing was saved.") {
+  /** Cancel by voice, typing or button. Says "nothing was saved" only when that is certain. */
+  function cancelCard(message = cardRef.current?.state() === "unknown" ? UNKNOWN_CLOSED : "Cancelled. Nothing was saved.") {
     stopSpeaking();
     speech.cancel();
     setTranscript("");
@@ -221,7 +224,7 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
 
   /** A spoken or typed answer to the open card. It can only change or resolve that card. */
   async function reply(text: string, source: "voice" | "text") {
-    const card = cardRef.current;
+    let card = cardRef.current;
     const clean = text.trim();
     if (!card || !clean || replyBusyRef.current) return; // one answer at a time
     replyBusyRef.current = true;
@@ -231,8 +234,18 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
     setReplyBusy(true);
     const voiceTurn = source === "voice";
     try {
-      const r = await api.reply(clean, card.pending());
-      if (!cardOpenRef.current) return; // the card was closed while we waited
+      const answered = card.pending();
+      const r = await api.reply(clean, answered);
+      card = cardRef.current; // the card as it is now: it may have been edited while we waited
+      if (!cardOpenRef.current || !card) return; // closed while we waited
+      const state = card.state();
+      if (state === "saving" || (state === "unknown" && r.action === "update")) {
+        // The entry is on its way (or may be saved): too late to cancel or change it here
+        const msg = state === "saving" ? STILL_SAVING : UNKNOWN_SAVE;
+        setReplyNote(msg);
+        if (r.action !== "confirm") say(msg);
+        return;
+      }
       if (r.action === "update" && phaseRef.current.kind === "result" && phaseRef.current.result.kind === "customer") {
         return; // a customer card has nothing to update (the server never sends this)
       } else if (r.action === "update") {
@@ -243,7 +256,9 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
         setPhase({ kind: "result", result: r.result, source: src });
         sayCard(r.result, `Got it, ${r.understood}. `, voiceTurn);
       } else if (r.action === "confirm") {
-        if (card.trySave() === "incomplete") {
+        // A yes counts only for the entry it answered, not for one edited in the meantime
+        const changed = JSON.stringify(card.pending()) !== JSON.stringify(answered);
+        if (changed || card.trySave() === "incomplete") {
           const q = card.question();
           setReplyNote(`Not saved yet. ${q}`);
           say(q, voiceTurn ? listenForAnswer : undefined);
@@ -319,6 +334,15 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
     setHeard(null);
     setReplyNote(null);
     setPhase({ kind: "idle" });
+  }
+
+  const closeCard = () => (cardRef.current?.state() === "unknown" ? cancelCard() : reset());
+
+  function handleProblem(text: string, ask: boolean) {
+    speech.cancel();
+    setReplyNote(null); // the card itself shows it
+    const voiceTurn = phaseRef.current.kind === "result" && transcriptSource === "voice";
+    say(text, ask && voiceTurn ? listenForAnswer : undefined);
   }
 
   function handleCustomerAdded(c: AddedCustomer) {
@@ -511,15 +535,15 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
       )}
 
       {phase.kind === "result" && phase.result.kind === "transaction" && (
-        <ConfirmCard key={turn} handleRef={cardRef} result={phase.result as TransactionResult} source={phase.source} onSaved={handleSaved} onCancel={reset} />
+        <ConfirmCard key={turn} handleRef={cardRef} result={phase.result as TransactionResult} source={phase.source} onSaved={handleSaved} onCancel={closeCard} onProblem={handleProblem} />
       )}
       {phase.kind === "result" && phase.result.kind === "customer" && (
-        <CustomerCard key={turn} handleRef={cardRef} result={phase.result} onAdded={handleCustomerAdded} onCancel={reset} />
+        <CustomerCard key={turn} handleRef={cardRef} result={phase.result} onAdded={handleCustomerAdded} onCancel={closeCard} />
       )}
       {phase.kind === "result" && phase.result.kind !== "transaction" && phase.result.kind !== "customer" && phase.result.kind !== "command" && (
         <AnswerCard result={phase.result} onAsk={(q) => process(q, "text")} />
       )}
-      {phase.kind === "manual" && <ConfirmCard handleRef={cardRef} result={null} source="manual" onSaved={handleSaved} onCancel={reset} />}
+      {phase.kind === "manual" && <ConfirmCard handleRef={cardRef} result={null} source="manual" onSaved={handleSaved} onCancel={closeCard} onProblem={handleProblem} />}
 
       {phase.kind === "customer_added" && (
         <section className="card success" aria-live="polite">

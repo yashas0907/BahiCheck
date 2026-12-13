@@ -199,6 +199,10 @@ export interface SaveBody {
   allow_new_customer: boolean;
   /** The card showed a same-sounding customer and the shopkeeper still confirmed a new one. */
   confirm_different_customer?: boolean;
+  /** Repayments: the balance the card showed. The server refuses the save if it has changed. */
+  expected_balance_paise?: number | null;
+  /** The shopkeeper's yes to keeping the extra as an advance, for exactly this entry. */
+  advance_confirmation?: { customer_name: string; amount_paise: number; advance_paise: number; client_request_id: string };
 }
 
 export const api = {
@@ -219,7 +223,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ name, confirm_different: confirmDifferent }),
     }),
-  preview: (body: Omit<SaveBody, "source" | "transcript" | "client_request_id" | "allow_new_customer">) =>
+  preview: (body: Omit<SaveBody, "source" | "transcript" | "client_request_id" | "allow_new_customer" | "expected_balance_paise" | "advance_confirmation">) =>
     request<Draft>("/api/transactions/preview", { method: "POST", body: JSON.stringify(body) }),
   save: (body: SaveBody) =>
     request<{ transaction: Transaction; duplicate: boolean; customer_balance_paise: number | null }>(

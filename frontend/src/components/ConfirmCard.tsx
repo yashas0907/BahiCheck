@@ -24,6 +24,8 @@ export interface ConfirmHandle {
   /** Save through the normal path. "busy" while a save is in flight, so a repeated "yes" is ignored. */
   trySave: () => "started" | "busy" | "incomplete";
   question: () => string;
+  /** "saving": a save is on its way and can't be recalled. "unknown": the server never answered it. */
+  state: () => "open" | "saving" | "unknown";
 }
 
 interface Props {
@@ -31,8 +33,20 @@ interface Props {
   source: "voice" | "text" | "manual";
   onSaved: (s: SavedInfo) => void;
   onCancel: () => void;
+  /** A save was refused or went unanswered: say it aloud. `ask` = it ends in a question. */
+  onProblem?: (text: string, ask: boolean) => void;
   handleRef?: Ref<ConfirmHandle>;
 }
+
+export const UNKNOWN_SAVE = "I couldn't confirm whether this was saved. Confirm again to check: it can't be saved twice.";
+
+/** The part of a repayment that is more than the customer owes. Same rule as the server's. */
+const advanceOf = (d: Draft | null) => (d?.type === "repayment" && d.amount_paise && d.current_balance_paise !== null ? Math.max(0, d.amount_paise - Math.max(0, d.current_balance_paise)) : 0);
+
+/** What must be heard or read before a yes to an advance. */
+export const advanceLine = (d: Draft | null) => (d?.type === "repayment" && d.new_balance_paise !== null && d.new_balance_paise < 0 ? `This leaves ${formatINR(-d.new_balance_paise)} as an advance. ` : "");
+
+const entryKey = (f: Fields, occurredAt: string | null) => JSON.stringify([f.type, f.method, rupeesToPaise(f.amount), f.customer.trim(), f.description.trim(), occurredAt]);
 
 const spoken = (m: Method | null) => (m === "cash" ? " cash" : m === "upi" ? " UPI" : "");
 
@@ -62,19 +76,27 @@ function initialFields(r: TransactionResult | null): Fields {
   };
 }
 
-export default function ConfirmCard({ result, source, onSaved, onCancel, handleRef }: Props) {
+export default function ConfirmCard({ result, source, onSaved, onCancel, onProblem, handleRef }: Props) {
   const [f, setF] = useState<Fields>(() => initialFields(result));
   const [editing, setEditing] = useState(result === null);
-  const [preview, setPreview] = useState<Draft | null>(result?.status === "ready" ? result.draft : null);
+  // The server's check of one exact entry. After any edit it no longer matches, so nothing can be
+  // saved (and no advance is confirmed) until the edited entry has been checked too.
+  const [checked, setChecked] = useState<{ key: string; draft: Draft } | null>(() =>
+    result?.status === "ready" ? { key: entryKey(initialFields(result), result.draft.occurred_at ?? null), draft: result.draft } : null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const requestId = useRef(newRequestId());
+  const [unknown, setUnknown] = useState(false); // the last save was never answered
+  const [reask, setReask] = useState<{ question: string; amounts: number[] } | null>(null); // the balance changed: ask again
+  const request = useRef({ key: "", id: "" });
   const firstRun = useRef(true);
   // The entry's date: null = today. "date" missing = BahiCheck heard a day it couldn't pin down.
   const [occurredAt, setOccurredAt] = useState<string | null>(result?.draft.occurred_at ?? null);
   const [dateNeeded, setDateNeeded] = useState(!!result?.missing.includes("date"));
-  const pickDate = (iso: string | null) => (setOccurredAt(iso), setDateNeeded(false));
+  const locked = saving || unknown; // an entry that may already be saved must not be edited
+  const pickDate = (iso: string | null) => void (locked || (setOccurredAt(iso), setDateNeeded(false)));
+  const key = entryKey(f, occurredAt);
+  const preview = checked?.key === key ? checked.draft : null;
   const todayKey = dayKey(new Date());
   const yesterdayKey = dayKey(new Date(Date.now() - 86_400_000));
   const minKey = dayKey(new Date(Date.now() - 365 * 86_400_000));
@@ -100,12 +122,9 @@ export default function ConfirmCard({ result, source, onSaved, onCancel, handleR
       return;
     }
     firstRun.current = false;
-    requestId.current = newRequestId(); // a changed entry is a different request
     setSaveError(null);
-    if (!complete || !f.type || !amountPaise) {
-      setPreview(null);
-      return;
-    }
+    setPreviewError(null);
+    if (!complete || !f.type || !amountPaise) return;
     let live = true;
     const t = setTimeout(() => {
       api
@@ -117,8 +136,8 @@ export default function ConfirmCard({ result, source, onSaved, onCancel, handleR
           description: f.description.trim() || null,
           occurred_at: occurredAt,
         })
-        .then((p) => live && (setPreview(p), setPreviewError(null)))
-        .catch((e: ApiError) => live && (setPreview(null), setPreviewError(e.message)));
+        .then((p) => live && setChecked({ key, draft: p }))
+        .catch((e: ApiError) => live && setPreviewError(e.message));
     }, 250);
     return () => {
       live = false;
@@ -127,7 +146,7 @@ export default function ConfirmCard({ result, source, onSaved, onCancel, handleR
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [f.type, f.method, amountPaise, f.customer, f.description, complete, occurredAt]);
 
-  const set = (patch: Partial<Fields>) => setF((prev) => {
+  const set = (patch: Partial<Fields>) => !locked && setF((prev) => {
     const next = { ...prev, ...patch };
     if (patch.type === "credit") next.method = "credit";
     else if (patch.type && prev.method === "credit") next.method = null;
@@ -138,6 +157,9 @@ export default function ConfirmCard({ result, source, onSaved, onCancel, handleR
     if (!complete || !preview || saving || !f.type || !amountPaise) return;
     setSaving(true);
     setSaveError(null);
+    // Retrying the same entry reuses its id, so the server saves it once; a changed entry gets a new id.
+    if (request.current.key !== key) request.current = { key, id: newRequestId() };
+    const id = request.current.id;
     try {
       const res = await api.save({
         type: f.type,
@@ -148,25 +170,51 @@ export default function ConfirmCard({ result, source, onSaved, onCancel, handleR
         source,
         transcript: result?.transcript ?? null,
         occurred_at: occurredAt,
-        client_request_id: requestId.current,
+        client_request_id: id,
         allow_new_customer: preview.is_new_customer,
         // Only when the "Did you mean …?" warning was on the card the shopkeeper confirmed
         confirm_different_customer: preview.is_new_customer && preview.similar_customers.length > 0,
+        ...(f.type === "repayment" ? { expected_balance_paise: preview.current_balance_paise } : {}),
+        // Only when the question on the card named this advance
+        ...(advance ? { advance_confirmation: { customer_name: f.customer.trim(), amount_paise: amountPaise, advance_paise: advance, client_request_id: id } } : {}),
       });
-      onSaved({ transaction: res.transaction, balance: res.customer_balance_paise, duplicate: res.duplicate });
+      // Found by a retry after no answer: that is this entry, not an earlier one
+      onSaved({ transaction: res.transaction, balance: res.customer_balance_paise, duplicate: res.duplicate && !unknown });
     } catch (e) {
-      setSaveError(e instanceof ApiError ? e.message : "Could not save. Nothing was recorded — please try again.");
       setSaving(false);
+      if (e instanceof ApiError && (e.code === "balance_changed" || e.code === "advance_not_confirmed")) {
+        // Refused, nothing written: drop the old amount and ask again with the real balance
+        const who = f.customer.trim();
+        const bal = Number(e.data.balance_paise ?? 0);
+        const q = `${who}'s balance has changed: ${who} now ${bal > 0 ? `owes ${formatINR(bal)}` : "owes nothing"}. Nothing was saved. How much did ${who} pay?`;
+        setUnknown(false);
+        setChecked(null); // the balance it showed is out of date
+        setReask({ question: q, amounts: bal > 0 ? [bal] : [] });
+        setF((prev) => ({ ...prev, amount: "" }));
+        onProblem?.(q, true);
+        return;
+      }
+      const refused = e instanceof ApiError && e.status >= 400 && e.status < 500;
+      const text = e instanceof ApiError ? e.message : "Something went wrong.";
+      setUnknown(!refused); // a server error or a lost reply does not prove that nothing was saved
+      setSaveError(text);
+      onProblem?.(refused ? text : UNKNOWN_SAVE, false);
     }
   }
 
   const status = f.type === "credit" ? "Not yet paid" : f.type ? `Paid · ${f.method && f.method !== "credit" ? METHOD_LABEL[f.method] : "?"}` : "—";
   const repeat = complete && preview?.possible_duplicate ? preview.possible_duplicate : null;
+  const advance = advanceOf(preview);
+  // The server's question and amounts are about the customer it was asked for, not an edited one
+  const asked = !!result && f.customer.trim() === (result.draft.customer_name ?? "").trim();
+  const amounts = reask ? reask.amounts : asked ? result.amount_candidates : [];
   const question = repeat
-    ? "This looks like a repeat. Save it again as a separate entry?"
+    ? `${advanceLine(preview)}This looks like a repeat. Save it again as a separate entry?`
     : complete
-    ? confirmQuestion({ type: f.type, method: f.method, amount_paise: amountPaise, customer: f.customer, isNew: !!preview?.is_new_customer })
-    : result?.question && result.status === "needs_clarification" && missing.length
+    ? advanceLine(preview) + confirmQuestion({ type: f.type, method: f.method, amount_paise: amountPaise, customer: f.customer, isNew: !!preview?.is_new_customer })
+    : reask && missing[0] === "amount"
+      ? reask.question
+    : asked && result.question && result.status === "needs_clarification" && missing.includes(result.missing[0])
       ? result.question
       : missing.includes("type")
         ? "Is this udhaar (credit), a repayment, or a sale?"
@@ -180,6 +228,8 @@ export default function ConfirmCard({ result, source, onSaved, onCancel, handleR
 
   const savingRef = useRef(false);
   savingRef.current = saving;
+  const unknownRef = useRef(false);
+  unknownRef.current = unknown;
   useImperativeHandle(handleRef, () => ({
     pending: () => ({
       type: f.type,
@@ -190,7 +240,7 @@ export default function ConfirmCard({ result, source, onSaved, onCancel, handleR
       occurred_at: occurredAt,
       missing,
       name_candidates: result?.name_candidates ?? [],
-      amount_candidates: result?.amount_candidates ?? [],
+      amount_candidates: amounts,
       question,
       transcript: result?.transcript ?? null,
     }),
@@ -202,6 +252,7 @@ export default function ConfirmCard({ result, source, onSaved, onCancel, handleR
       return "started";
     },
     question: () => question,
+    state: () => (savingRef.current ? "saving" : unknownRef.current ? "unknown" : "open"),
   }));
 
   return (
@@ -313,7 +364,7 @@ export default function ConfirmCard({ result, source, onSaved, onCancel, handleR
         {!editing && missing.length > 0 && (
           <div className="chips" role="group" aria-label="Quick answers">
             {missing.includes("amount") &&
-              result?.amount_candidates.map((a) => (
+              amounts.map((a) => (
                 <button key={a} className="chip num" onClick={() => set({ amount: paiseToRupeeInput(a) })}>
                   {formatINR(a)}
                 </button>
@@ -399,19 +450,24 @@ export default function ConfirmCard({ result, source, onSaved, onCancel, handleR
             <AlertTriangle size={17} /> <span>{saveError}</span>
           </div>
         )}
+        {unknown && !saving && (
+          <div className="alert alert-warn">
+            <Info size={17} /> <span>{UNKNOWN_SAVE}</span>
+          </div>
+        )}
 
         <div className="actions">
           <button className="btn btn-primary btn-block" onClick={save} disabled={!complete || !preview || saving}>
             {saving ? <Loader2 size={18} className="spin" /> : <Check size={18} />}
-            {saving ? "Saving…" : repeat ? "Save again as new entry" : "Confirm & save"}
+            {saving ? "Saving…" : unknown ? "Check & save" : repeat ? "Save again as new entry" : advance ? `Confirm ${formatINR(-preview!.new_balance_paise!)} advance & save` : "Confirm & save"}
           </button>
           <div className="actions-row actions-quiet">
             {editing ? (
-              <button className="btn btn-quiet" onClick={() => setEditing(false)} disabled={saving}>
+              <button className="btn btn-quiet" onClick={() => setEditing(false)} disabled={locked}>
                 <Check size={16} /> Done editing
               </button>
             ) : (
-              <button className="btn btn-quiet" onClick={() => setEditing(true)} disabled={saving}>
+              <button className="btn btn-quiet" onClick={() => setEditing(true)} disabled={locked}>
                 <Pencil size={16} /> Edit
               </button>
             )}

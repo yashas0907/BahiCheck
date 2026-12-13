@@ -22,6 +22,7 @@ export default function CustomerCard({ result, onAdded, onCancel, handleRef }: P
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const savingRef = useRef(false);
+  const unknownRef = useRef(false); // the last try was never answered, so it may have been added
   const name = result.customer_name;
 
   async function add() {
@@ -37,7 +38,9 @@ export default function CustomerCard({ result, onAdded, onCancel, handleRef }: P
       // Already added (a repeated "yes", or added elsewhere): never a second customer.
       const existing = e instanceof ApiError && e.code === "customer_exists" ? (e.data.customer as { id: number; name: string } | undefined) : undefined;
       if (existing) return onAdded({ id: existing.id, name: existing.name, created: false });
-      setError(e instanceof ApiError ? e.message : "Could not add the customer. Nothing was saved — please try again.");
+      const refused = e instanceof ApiError && e.status >= 400 && e.status < 500;
+      unknownRef.current = !refused;
+      setError(refused ? e.message : `I couldn't confirm whether ${name} was added. Try again: the same name can't be added twice.`);
       savingRef.current = false;
       setSaving(false);
     }
@@ -64,6 +67,7 @@ export default function CustomerCard({ result, onAdded, onCancel, handleRef }: P
       return "started";
     },
     question: () => result.question,
+    state: () => (savingRef.current ? "saving" : unknownRef.current ? "unknown" : "open"),
   }));
 
   return (
