@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { ArrowDownLeft, ArrowUpRight, ShoppingBag, Undo2 } from "lucide-react";
 import type { Transaction } from "../lib/api";
+import { LANDING } from "../lib/nav";
 import { formatINR, formatWhen, METHOD_LABEL, TYPE_LABEL } from "../lib/format";
 
 export function Logo({ size = 36 }: { size?: number }) {
@@ -16,7 +17,7 @@ export function Logo({ size = 36 }: { size?: number }) {
 
 export function Brand() {
   return (
-    <a className="brand" href="#/" aria-label="BahiCheck home">
+    <a className="brand" href={LANDING} aria-label="BahiCheck welcome page" title="Go to the welcome page">
       <Logo />
       <div>
         <div className="brand-name">

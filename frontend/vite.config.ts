@@ -6,7 +6,10 @@ export default defineConfig({
   server: {
     port: 5173,
     // In development the FastAPI backend runs separately on :8000.
-    proxy: { "/api": "http://127.0.0.1:8000" },
+    proxy: {
+      "/api": "http://127.0.0.1:8000",
+      "/welcome": { target: "http://127.0.0.1:8000", bypass: () => "/landing.html" }, // as the server does
+    },
   },
   build: {
     outDir: "dist",
