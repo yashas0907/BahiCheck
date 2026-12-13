@@ -68,6 +68,14 @@ async def ledger_error(_: Request, exc: ledger.LedgerError):
 
 # ------------------------------------------------------------------ schemas --
 
+class AdvanceConfirmation(BaseModel):
+    """The shopkeeper's yes to an advance. It counts only for exactly this entry."""
+    customer_name: str = Field(min_length=1, max_length=60)
+    amount_paise: int = Field(gt=0)
+    advance_paise: int = Field(gt=0)
+    client_request_id: str = Field(min_length=8, max_length=64)
+
+
 class TransactionIn(BaseModel):
     type: Literal["credit", "repayment", "sale"]
     amount_paise: int = Field(gt=0)
@@ -80,6 +88,8 @@ class TransactionIn(BaseModel):
     client_request_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     allow_new_customer: bool = False
     confirm_different_customer: bool = False
+    expected_balance_paise: int | None = None   # the balance the card showed (repayments)
+    advance_confirmation: AdvanceConfirmation | None = None
 
     def to_input(self) -> ledger.TxnInput:
         return ledger.TxnInput(**self.model_dump())

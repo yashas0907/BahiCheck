@@ -140,8 +140,8 @@ def interpret(conn: sqlite3.Connection, text: str) -> dict:
             d.type = "sale"  # "received 500 by UPI": a walk-in sale
         if "customer" in d.missing and d.type == "sale" and not d.name_candidates:
             d.missing.remove("customer")
-    # Any repayment, said or inferred: check it against the real balance
-    if d.type == "repayment" and question is None and d.customer_name and d.amount_paise:
+    # Any repayment, said or inferred, with or without an amount yet: check it against the real balance
+    if d.type == "repayment" and question is None and d.customer_name:
         question = _check_money_received(conn, d, notes)
         if question and inferred in notes:
             notes.remove(inferred)  # the question already says what is owed: one message, not three
@@ -192,7 +192,7 @@ def interpret(conn: sqlite3.Connection, text: str) -> dict:
 
     # A name on its own is not a transaction: require an amount or a transaction word.
     nothing_found = d.amount_paise is None and not d.amount_candidates and d.type is None \
-        and d.type_reason is None
+        and d.type_reason is None and question is None
     if nothing_found:
         return {
             "kind": "not_understood",

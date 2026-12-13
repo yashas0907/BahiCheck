@@ -184,6 +184,10 @@ class TxnInput:
     client_request_id: str | None = None
     allow_new_customer: bool = False
     confirm_different_customer: bool = False   # a same-sounding customer exists; shopkeeper said "different"
+    expected_balance_paise: int | None = None  # the balance the card showed; a repayment is refused if it changed
+    # Yes to keeping the extra as an advance, for exactly this entry:
+    # {customer_name, amount_paise, advance_paise, client_request_id}
+    advance_confirmation: dict | None = None
     is_sample: bool = False
 
 
@@ -319,11 +323,38 @@ def _same_request(row: sqlite3.Row, t: TxnInput, customer_id: int | None) -> boo
     )
 
 
+def _check_repayment(t: TxnInput, current: int) -> None:
+    """Refuse a repayment that no longer fits the live balance. Must run inside the write
+    transaction that saves it, so the balance cannot change between the check and the save."""
+    who = t.customer_name
+    extra = {"customer_name": who, "balance_paise": current}
+    now = f"owes {format_inr(current)}" if current > 0 else "owes nothing"
+    if t.expected_balance_paise is not None and t.expected_balance_paise != current:
+        raise LedgerError(f"{who}'s balance changed while this entry was open: {who} now {now}. "
+                          "Nothing was saved.", "balance_changed", 409, extra)
+    advance = t.amount_paise - max(current, 0)
+    if advance <= 0:
+        return
+    c = t.advance_confirmation or {}
+    confirmed = (
+        t.client_request_id is not None
+        and c.get("client_request_id") == t.client_request_id
+        and str(c.get("customer_name") or "").strip().casefold() == who.casefold()
+        and c.get("amount_paise") == t.amount_paise
+        and c.get("advance_paise") == advance
+    )
+    if not confirmed:
+        raise LedgerError(f"{who} {now}, so {format_inr(advance)} of this would be an advance. "
+                          "Confirm the advance first. Nothing was saved.",
+                          "advance_not_confirmed", 409, {**extra, "advance_paise": advance})
+
+
 def create_transaction(conn: sqlite3.Connection, t: TxnInput) -> tuple[dict, bool]:
     """Persist a confirmed transaction. Returns (transaction, was_duplicate).
 
     A repeated client_request_id (double tap, network retry) returns the
-    already-saved entry instead of writing a second one.
+    already-saved entry instead of writing a second one. That check comes first, so a retry
+    still succeeds after the entry itself has changed the balance.
     """
     t = normalise_input(t)
     with write_tx(conn):
@@ -338,6 +369,8 @@ def create_transaction(conn: sqlite3.Connection, t: TxnInput) -> tuple[dict, boo
                 if not _same_request(existing, t, customer["id"] if customer else None):
                     raise LedgerError("This request id was already used for a different entry", "conflict", 409)
                 return get_transaction(conn, existing["id"]), True
+        if t.type == "repayment" and (customer or t.allow_new_customer):
+            _check_repayment(t, balance_of(conn, customer["id"]) if customer else 0)
         if t.customer_name and not customer:
             if not t.allow_new_customer:
                 raise LedgerError(

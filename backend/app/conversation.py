@@ -143,6 +143,30 @@ def build_result(conn: sqlite3.Connection, fields: dict, *, transcript: str, not
     }
 
 
+def _recheck_repayment(conn: sqlite3.Connection, fields: dict, patch: dict, pending: dict,
+                       notes: list[str]) -> tuple[str | None, list[int] | None]:
+    """An answer gets the same balance check as a first sentence. Returns (question, amounts) and
+    clears the detail that has to be asked again."""
+    name = (fields.get("customer_name") or "").strip()
+    if fields.get("type") != "repayment" or not name or not patch.keys() & {"type", "amount_paise", "customer_name"}:
+        return None, None
+    missing = pending.get("missing") or []
+    customer = ledger.find_customer(conn, name)
+    bal = ledger.balance_of(conn, customer["id"]) if customer else 0
+    if bal <= 0 and "type" in missing and patch.get("type") == "repayment":
+        return None, None  # asked "was this a sale?", answered "repayment": a deliberate advance
+    if "amount" in missing and fields.get("amount_paise") \
+            and list(pending.get("amount_candidates") or []) == [fields["amount_paise"], bal]:
+        return None, None  # asked "₹900 or ₹250?" about this very balance, answered "900"
+    from .assistant import _check_money_received  # local import: assistant imports this module
+    d = SimpleNamespace(type="repayment", type_reason=None, customer_name=name, missing=[],
+                        amount_paise=fields.get("amount_paise"), amount_candidates=None)
+    question = _check_money_received(conn, d, notes)
+    if question:
+        fields.update(type=d.type, amount_paise=d.amount_paise)
+    return question, d.amount_candidates
+
+
 def _unclear(text: str, pending: dict) -> dict:
     question = pending.get("question") or ""
     return {"kind": "reply", "action": "unclear", "text": f"{text} {question}".strip()}
@@ -259,9 +283,15 @@ def interpret_reply(conn: sqlite3.Connection, text: str, pending: dict) -> dict:
                                               "description", "occurred_at")}
         fields.update(patch)
         fields["date_missing"] = "date" in missing and "occurred_at" not in patch
+        question, amounts = _recheck_repayment(conn, fields, patch, pending, notes)
         result = build_result(conn, fields, transcript=pending.get("transcript") or text, notes=notes,
                               name_candidates=list(pending.get("name_candidates") or []),
-                              amount_candidates=list(pending.get("amount_candidates") or []))
+                              amount_candidates=amounts or list(pending.get("amount_candidates") or []))
+        if question is None and not patch.keys() & {"type", "amount_paise", "customer_name"} \
+                and result["missing"][:1] == (pending.get("missing") or [])[:1]:
+            question = pending.get("question")  # "cash" answered; the amount question is still the open one
+        if question and result["missing"]:
+            result["question"] = question
         return {"kind": "reply", "action": "update", "understood": _describe(patch), "result": result}
 
     command = classify_command(text)

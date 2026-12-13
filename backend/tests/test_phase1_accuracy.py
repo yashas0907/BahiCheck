@@ -260,7 +260,11 @@ def _seed_day(conn):
     add(conn, type="credit", amount_paise=15000, customer_name="Anil")
     add(conn, type="repayment", method="cash", amount_paise=10000, customer_name="Ramesh")
     add(conn, type="repayment", method="upi", amount_paise=5000, customer_name="Ramesh")
-    wrong = add(conn, type="repayment", method="cash", amount_paise=99900, customer_name="Ramesh")
+    # A mistake: ₹999 when Ramesh owes ₹350. Saving more than is owed now needs an explicit yes.
+    wrong = add(conn, type="repayment", method="cash", amount_paise=99900, customer_name="Ramesh",
+                client_request_id="wrong-amount-999",
+                advance_confirmation={"customer_name": "Ramesh", "amount_paise": 99900, "advance_paise": 64900,
+                                      "client_request_id": "wrong-amount-999"})
     ledger.void_transaction(conn, wrong["id"], "wrong amount")
 
 
