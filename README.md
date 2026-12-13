@@ -171,12 +171,12 @@ cd frontend && npm test                  # speech hook states, voiceâ†’confirmâ†
 cd frontend && npx tsc -b && npm run build
 ```
 
-Status on branch `phase1-financial-accuracy` (5 Dec 2026):
+Status on branch `sprint-financial-safety`. Tests, type check and build: 13 Dec 2026. Docker, API and browser-width checks: 5 Dec 2026, on the earlier `phase1-financial-accuracy` branch, not repeated since.
 
 | Check | Result |
 |---|---|
-| Backend `pytest` | **552 passed** on Python 3.14 and on Python 3.12 (the Docker version) |
-| Frontend `vitest` | **59 passed** (speech is simulated) |
+| Backend `pytest` | **671 passed** on Python 3.14 |
+| Frontend `vitest` | **72 passed** (speech is simulated) |
 | `tsc -b`, `vite build` | clean |
 | Docker | image built from scratch (`--no-cache --pull`), healthy, Python 3.12.16, non-root; 18/18 API checks; data survived `restart` and `down`/`up` on the named volume |
 | API run against a throwaway database | 18/18 checks (health, customers, cross-script duplicate refused, Kannada number words, unknown/zero/over payments, dates, idempotent save, void); data survived a server restart |
