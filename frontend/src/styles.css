@@ -436,3 +436,15 @@ dialog.modal::backdrop { background: rgba(20, 30, 25, 0.45); }
 .convo-hint { color: var(--muted); }
 @keyframes convo-pulse { 50% { opacity: 0.3; } }
 @media (prefers-reduced-motion: reduce) { .convo-dot { animation: none; } }
+
+/* WhatsApp reminder card and panel */
+.reminder-phone { font-size: var(--fs-md); color: var(--ink-2); }
+.reminder-message { margin: 0; padding: 14px 16px; border-radius: var(--r-md); background: var(--green-50); }
+.reminder-message figcaption { font-size: var(--fs-sm); font-weight: 650; color: var(--green-700); margin-bottom: 6px; }
+.reminder-message blockquote { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.reminder-form { display: grid; gap: 10px; }
+.reminder-form > label:first-child { font-size: var(--fs-sm); font-weight: 650; color: var(--ink-2); }
+.reminder-consent { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; font-size: var(--fs-md); line-height: 1.45; cursor: pointer; }
+.reminder-consent input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--green-900); }
+.reminder-panel { display: grid; gap: 12px; margin-top: 14px; }
+a.btn { text-decoration: none; }

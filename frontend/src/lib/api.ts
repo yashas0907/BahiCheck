@@ -125,11 +125,45 @@ export interface CustomerResult {
   transcript: string;
 }
 
-export type InterpretResult = TransactionResult | CustomerResult | AnswerResult | NotUnderstood | CommandResult;
+/** "Send Ramesh a WhatsApp reminder": who, which number and the exact message. Nothing is sent yet. */
+export interface ReminderResult {
+  kind: "reminder";
+  status: "ready" | "needs_customer" | "needs_contact";
+  customer: { id: number; name: string } | null;
+  balance_paise: number | null;
+  message: string | null;
+  phone: string | null;
+  /** "api": BahiCheck sends it through WhatsApp. "manual": the shopkeeper sends it from WhatsApp. */
+  channel: "api" | "manual" | null;
+  recent: Reminder | null;
+  question: string;
+  notes: string[];
+  name_candidates: string[];
+  transcript: string;
+}
+
+export interface Reminder {
+  id: number;
+  customer_id: number;
+  customer_name: string;
+  phone: string;
+  balance_paise: number;
+  message: string;
+  channel: "api" | "manual";
+  state: "manual" | "pending" | "submitted" | "sent" | "delivered" | "read" | "failed";
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** The card, or an answer when there is nothing to remind about. */
+export type ReminderCardData = ReminderResult | AnswerResult;
+
+export type InterpretResult = TransactionResult | CustomerResult | ReminderResult | AnswerResult | NotUnderstood | CommandResult;
 
 /** The confirmation card waiting for an answer, sent with a spoken or typed reply. */
 export interface Pending {
-  kind?: "transaction" | "customer";
+  kind?: "transaction" | "customer" | "reminder";
   type: TxnType | null;
   method: Method | null;
   amount_paise: number | null;
@@ -144,7 +178,7 @@ export interface Pending {
 }
 
 export type ReplyResult =
-  | { kind: "reply"; action: "update"; understood: string; result: TransactionResult }
+  | { kind: "reply"; action: "update"; understood: string; result: TransactionResult | ReminderResult }
   | { kind: "reply"; action: "confirm" | "cancel" | "undo" }
   | { kind: "reply"; action: "unclear"; text: string };
 
@@ -235,6 +269,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ reason }),
     }),
+  whatsappStatus: () => request<{ configured: boolean; delivery_updates: boolean }>("/api/whatsapp/status"),
+  reminderCard: (customerId: number) => request<ReminderCardData>(`/api/customers/${customerId}/reminder`),
+  reminders: (customerId: number) => request<{ reminders: Reminder[] }>(`/api/customers/${customerId}/reminders`),
+  reminder: (id: number) => request<Reminder>(`/api/reminders/${id}`),
+  saveContact: (customerId: number, phone: string, consent: boolean) =>
+    request<ReminderCardData>(`/api/customers/${customerId}/whatsapp`, { method: "PUT", body: JSON.stringify({ phone, consent }) }),
+  removeContact: (customerId: number) => request<null>(`/api/customers/${customerId}/whatsapp`, { method: "DELETE" }),
+  sendReminder: (body: { customer_id: number; channel: "api" | "manual"; phone: string; message: string; expected_balance_paise: number; client_request_id: string; confirm_repeat: boolean }) =>
+    request<{ reminder: Reminder; duplicate: boolean; link: string | null }>("/api/reminders", { method: "POST", body: JSON.stringify(body) }),
   reset: (mode: "sample" | "empty") =>
     request<{ status: string }>("/api/demo/reset", { method: "POST", body: JSON.stringify({ mode }) }),
 };

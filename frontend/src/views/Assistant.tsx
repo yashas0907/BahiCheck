@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AlertTriangle, CheckCircle2, Info, Keyboard, Loader2, Mic, MicOff, PenLine, RotateCcw, Send, Square, Undo2 } from "lucide-react";
-import { api, ApiError, type CustomerResult, type InterpretResult, type TransactionResult } from "../lib/api";
+import { api, ApiError, type CustomerResult, type InterpretResult, type Reminder, type ReminderCardData, type ReminderResult, type TransactionResult } from "../lib/api";
 import { formatINR, isTodayIST, spokenDate, TYPE_LABEL } from "../lib/format";
 import { LANGUAGES, micPermissionState, SPEECH_ERROR_MESSAGES, useSpeechRecognition } from "../lib/speech";
 import { useVoiceReplies } from "../lib/voiceReplies";
@@ -8,6 +8,7 @@ import VoiceControls from "../components/VoiceControls";
 import ConfirmCard, { advanceLine, confirmQuestion, UNKNOWN_SAVE, type ConfirmHandle, type SavedInfo } from "../components/ConfirmCard";
 import AnswerCard from "../components/AnswerCard";
 import CustomerCard, { type AddedCustomer } from "../components/CustomerCard";
+import ReminderCard, { ReminderOutcome, reminderSentence, UNKNOWN_SEND } from "../components/ReminderCard";
 import { navigate } from "../lib/nav";
 
 const EXAMPLES = [
@@ -17,6 +18,7 @@ const EXAMPLES = [
   "Add 100 rupees cash repayment from Ramesh",
   "How much does Ramesh owe me?",
   "Who still owes me money?",
+  "Send Ramesh a WhatsApp reminder",
 ];
 
 type Phase =
@@ -26,6 +28,7 @@ type Phase =
   | { kind: "manual" }
   | { kind: "saved"; saved: SavedInfo; undone?: boolean }
   | { kind: "customer_added"; customer: AddedCustomer }
+  | { kind: "reminded"; reminder: Reminder; link: string | null }
   | { kind: "failed"; message: string; text: string; source: "voice" | "text" };
 
 const LS_LANG = "bahicheck.lang";
@@ -59,10 +62,17 @@ function savedSentence(s: SavedInfo): string {
 
 const STILL_SAVING = "Already saving this entry. I'll tell you the result, and you can undo it after that.";
 const UNKNOWN_CLOSED = "I couldn't confirm whether that entry was saved. Check History before entering it again.";
+const STILL_SENDING = "Already working on this reminder. I'll tell you the result.";
+const SEND_UNKNOWN_CLOSED = "I couldn't confirm whether that reminder went out. Check the customer's khata before sending another.";
 const REPEAT_LINE = "This looks like a repeat of an entry saved a moment ago. Save it again only if it is a separate entry.";
 
+type CardResult = TransactionResult | CustomerResult | ReminderResult;
+/** A phone number is typed, so there is nothing to listen for. */
+const canAnswerAloud = (r: CardResult) => !(r.kind === "reminder" && r.status === "needs_contact");
+
 /** What BahiCheck asks about a card: the open question, or "save this?". */
-function cardPrompt(r: TransactionResult | CustomerResult): string {
+function cardPrompt(r: CardResult): string {
+  if (r.kind === "reminder") return `${r.notes.map((n) => `${n} `).join("")}${r.question}`;
   if (r.kind === "customer" || r.status !== "ready") return r.question;
   const d = r.draft;
   if (d.possible_duplicate) return advanceLine(d) + REPEAT_LINE;
@@ -93,9 +103,11 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
   const cardRef = useRef<ConfirmHandle>(null);
   const lastSavedRef = useRef<SavedInfo | null>(null); // the entry "undo" refers to (this session only)
   const lastAddedRef = useRef<string | null>(null); // a customer added after that entry (undo must not reach past it)
+  const lastRemindedRef = useRef<string | null>(null); // a reminder after that entry (undo must not reach past it either)
+  const reminderOpen = () => phaseRef.current.kind === "result" && phaseRef.current.result.kind === "reminder";
   const language = LANGUAGES.find((l) => l.code === lang) ?? LANGUAGES[0];
 
-  const cardOpen = phase.kind === "manual" || (phase.kind === "result" && (phase.result.kind === "transaction" || phase.result.kind === "customer"));
+  const cardOpen = phase.kind === "manual" || (phase.kind === "result" && (phase.result.kind === "transaction" || phase.result.kind === "customer" || phase.result.kind === "reminder"));
   // Latest values for callbacks that run after a reply is spoken or a request returns
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
@@ -122,7 +134,7 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
   }, [speechSupported, startListening]);
 
   const sayCard = useCallback(
-    (r: TransactionResult | CustomerResult, prefix: string, listen: boolean) => say(prefix + cardPrompt(r), listen ? listenForAnswer : undefined),
+    (r: CardResult, prefix: string, listen: boolean) => say(prefix + cardPrompt(r), listen && canAnswerAloud(r) ? listenForAnswer : undefined),
     [say, listenForAnswer],
   );
 
@@ -145,6 +157,14 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
 
   async function undoLast(prev: Phase) {
     const s = lastSavedRef.current;
+    if (lastRemindedRef.current) {
+      // The last thing done was a reminder: never cancel an older money entry instead.
+      setPhase(prev.kind === "processing" ? { kind: "idle" } : prev);
+      const msg = `A reminder for ${lastRemindedRef.current} can't be undone, and no money changed. Undo only cancels money entries; to cancel an older one, open History.`;
+      setReplyNote(msg);
+      say(msg);
+      return;
+    }
     if (lastAddedRef.current) {
       // The last thing done was adding a customer: never cancel an older money entry instead.
       setPhase(prev.kind === "processing" ? { kind: "idle" } : prev);
@@ -199,7 +219,7 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
           return;
         }
         setPhase({ kind: "result", result, source });
-        if (result.kind === "transaction" || result.kind === "customer") {
+        if (result.kind === "transaction" || result.kind === "customer" || result.kind === "reminder") {
           setTurn((t) => t + 1);
           sayCard(result, "", source === "voice");
         } else say(result.text);
@@ -212,7 +232,7 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
   );
 
   /** Cancel by voice, typing or button. Says "nothing was saved" only when that is certain. */
-  function cancelCard(message = cardRef.current?.state() === "unknown" ? UNKNOWN_CLOSED : "Cancelled. Nothing was saved.") {
+  function cancelCard(message = cardRef.current?.state() === "unknown" ? (reminderOpen() ? SEND_UNKNOWN_CLOSED : UNKNOWN_CLOSED) : reminderOpen() ? "Cancelled. No reminder was sent." : "Cancelled. Nothing was saved.") {
     stopSpeaking();
     speech.cancel();
     setTranscript("");
@@ -241,7 +261,7 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
       const state = card.state();
       if (state === "saving" || (state === "unknown" && r.action === "update")) {
         // The entry is on its way (or may be saved): too late to cancel or change it here
-        const msg = state === "saving" ? STILL_SAVING : UNKNOWN_SAVE;
+        const msg = reminderOpen() ? (state === "saving" ? STILL_SENDING : UNKNOWN_SEND) : state === "saving" ? STILL_SAVING : UNKNOWN_SAVE;
         setReplyNote(msg);
         if (r.action !== "confirm") say(msg);
         return;
@@ -260,8 +280,8 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
         const changed = JSON.stringify(card.pending()) !== JSON.stringify(answered);
         if (changed || card.trySave() === "incomplete") {
           const q = card.question();
-          setReplyNote(`Not saved yet. ${q}`);
-          say(q, voiceTurn ? listenForAnswer : undefined);
+          setReplyNote(`${reminderOpen() ? "Not sent yet" : "Not saved yet"}. ${q}`);
+          say(q, voiceTurn && !reminderOpen() ? listenForAnswer : undefined);
         }
       } else if (r.action === "cancel" || r.action === "undo") {
         cancelCard();
@@ -270,7 +290,7 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
         say(r.text); // no automatic listening after a misunderstanding: the shopkeeper taps the mic
       }
     } catch (e) {
-      setReplyNote(`${e instanceof ApiError ? e.message : "Something went wrong."} Your entry is still waiting.`);
+      setReplyNote(`${e instanceof ApiError ? e.message : "Something went wrong."} ${reminderOpen() ? "Nothing was sent" : "Your entry is still waiting"}.`);
     } finally {
       replyBusyRef.current = false;
       setReplyBusy(false);
@@ -289,7 +309,7 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
     if (startTyping) inputRef.current?.focus();
   }, [startTyping]);
   useEffect(() => {
-    if (phase.kind === "result" || phase.kind === "saved" || phase.kind === "manual") {
+    if (phase.kind === "result" || phase.kind === "saved" || phase.kind === "manual" || phase.kind === "reminded") {
       const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
       resultRef.current?.scrollIntoView?.({ behavior: reduce ? "auto" : "smooth", block: "start" });
       resultRef.current?.focus({ preventScroll: true });
@@ -349,10 +369,36 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
     speech.cancel();
     setHeard(null);
     setReplyNote(null);
-    if (c.created) lastAddedRef.current = c.name;
+    if (c.created) {
+      lastAddedRef.current = c.name;
+      lastRemindedRef.current = null;
+    }
     setPhase({ kind: "customer_added", customer: c });
     onSaved();
     say(c.created ? `Added ${c.name} to your khata. No money was recorded.` : `${c.name} is already in your khata, so nothing was added.`);
+  }
+
+  function showReminderCard(r: ReminderCardData) {
+    speech.cancel();
+    setHeard(null);
+    setReplyNote(null);
+    setTurn((t) => t + 1);
+    setPhase((p) => ({ kind: "result", result: r, source: p.kind === "result" ? p.source : "text" }));
+  }
+
+  /** A number was saved: the card now asks its real question. It was typed, so don't start listening. */
+  function handleReminderUpdate(r: ReminderCardData) {
+    showReminderCard(r);
+    say(r.kind === "reminder" ? cardPrompt(r) : r.text);
+  }
+
+  function handleReminded(reminder: Reminder, link: string | null) {
+    speech.cancel();
+    setHeard(null);
+    setReplyNote(null);
+    if (reminder.state !== "failed") lastRemindedRef.current = reminder.customer_name;
+    setPhase({ kind: "reminded", reminder, link });
+    say(reminderSentence(reminder));
   }
 
   function handleSaved(saved: SavedInfo) {
@@ -362,6 +408,7 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
     if (!saved.duplicate) {
       lastSavedRef.current = saved;
       lastAddedRef.current = null;
+      lastRemindedRef.current = null;
     }
     setPhase({ kind: "saved", saved });
     onSaved();
@@ -504,7 +551,7 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
               <Loader2 size={15} className="spin" /> Understanding your answer…
             </p>
           ) : (
-            <p className="convo-hint">{speech.supported ? "Answer by voice or typing" : "Type your answer"}: “yes”, “cancel”, “cash”, “UPI”, an amount or a name.</p>
+            <p className="convo-hint">{speech.supported ? "Answer by voice or typing" : "Type your answer"}: {reminderOpen() ? "“yes”, “cancel” or another customer's name." : "“yes”, “cancel”, “cash”, “UPI”, an amount or a name."}</p>
           )}
           {heard && (
             <p className="convo-heard">
@@ -540,7 +587,13 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
       {phase.kind === "result" && phase.result.kind === "customer" && (
         <CustomerCard key={turn} handleRef={cardRef} result={phase.result} onAdded={handleCustomerAdded} onCancel={closeCard} />
       )}
-      {phase.kind === "result" && phase.result.kind !== "transaction" && phase.result.kind !== "customer" && phase.result.kind !== "command" && (
+      {phase.kind === "result" && phase.result.kind === "reminder" && (
+        <ReminderCard key={turn} handleRef={cardRef} result={phase.result} onUpdate={handleReminderUpdate} onSent={handleReminded} onCancel={() => cancelCard()} onProblem={handleProblem} onAnswer={(t) => void reply(t, "text")} />
+      )}
+      {phase.kind === "reminded" && (
+        <ReminderOutcome reminder={phase.reminder} link={phase.link} onDone={reset} onRetry={() => void process(`Remind ${phase.reminder.customer_name}`, "text")} />
+      )}
+      {phase.kind === "result" && phase.result.kind !== "transaction" && phase.result.kind !== "customer" && phase.result.kind !== "reminder" && phase.result.kind !== "command" && (
         <AnswerCard result={phase.result} onAsk={(q) => process(q, "text")} />
       )}
       {phase.kind === "manual" && <ConfirmCard handleRef={cardRef} result={null} source="manual" onSaved={handleSaved} onCancel={closeCard} onProblem={handleProblem} />}

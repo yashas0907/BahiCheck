@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowLeft, Mic, Search, Users } from "lucide-react";
 import { api, ApiError, type CustomerSummary, type Transaction } from "../lib/api";
 import { formatINR, formatWhen, initials } from "../lib/format";
 import { navigate } from "../lib/nav";
+import ReminderPanel from "../components/ReminderPanel";
 import { Empty, SampleBadge, SkeletonRows, TxnRow } from "../components/common";
 
 export default function Customers({ version, customerId }: { version: number; customerId: number | null }) {
@@ -157,6 +158,7 @@ function Ledger({ id, version }: { id: number; version: number }) {
           )}
         </div>
       )}
+      {c && <ReminderPanel key={c.id} customer={c} />}
     </div>
   );
 }
