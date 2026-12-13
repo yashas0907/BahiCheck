@@ -6,6 +6,8 @@ Theme: livelihoods & small business · Karnataka.
 ## Run it
 
 ```bash
+git clone -b sprint-financial-safety https://github.com/yashas0907/BahiCheck bahicheck
+cd bahicheck
 docker compose up --build
 ```
 
@@ -42,10 +44,10 @@ Before a demo, click **Reload sample data** on the dashboard so the numbers belo
 
 | Area | How it was verified |
 |---|---|
-| Backend (ledger, parser, queries, API, persistence, customers, dates) | 552 automated tests (`cd backend && python -m pytest -q`), passing on Python 3.12 and 3.14 |
-| Frontend (speech states, voice → confirm → save, spoken checks, customer card, dates, formatting) | 59 automated tests (`cd frontend && npm test`) using simulated speech recognition and synthesis |
+| Backend (ledger, parser, queries, API, persistence, customers, dates, WhatsApp reminders) | 781 automated tests (`cd backend && python -m pytest -q`), passing on Python 3.14 on 13 Dec. Last run on Python 3.12: 5 Dec, on an earlier version |
+| Frontend (speech states, voice → confirm → save, spoken checks, customer card, dates, reminders, landing page, formatting) | 104 automated tests (`cd frontend && npm test`) using simulated speech recognition and synthesis |
 | Real microphone input | Earlier phases: manually tested by the developer. The customer and date features have **not** yet been tried with a real microphone; see `docs/VOICE_TEST_CHECKLIST.md` sections E and F |
-| Docker | 5 Dec: image built from scratch from the repository (`--no-cache --pull`, not from a fresh clone), started with `docker compose up`, healthy on Python 3.12; data persisted across a container restart and `down`/`up` |
+| Docker | Not repeated for the 13 Dec version. 5 Dec, earlier version: image built from scratch from the repository (`--no-cache --pull`, not from a fresh clone), started with `docker compose up`, healthy on Python 3.12; data persisted across a container restart and `down`/`up` |
 | Kannada (`kn-IN`) recognition | **Beta** — Kannada keywords are covered by text-based tests only; recognition quality with real Kannada speakers has not been measured |
 | Browsers other than Chrome | Not tested |
 

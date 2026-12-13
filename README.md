@@ -19,12 +19,15 @@ Theme: livelihoods & small business · State: Karnataka.
 ## Quick start (evaluators)
 
 ```bash
-git clone https://github.com/yashas0907/BahiCheck bahicheck
+git clone -b sprint-financial-safety https://github.com/yashas0907/BahiCheck bahicheck
 cd bahicheck
-docker compose up
+docker compose up --build
 ```
 
-Open **http://localhost:8000**. No `.env`, API keys, or extra services are needed.
+The latest work, including WhatsApp reminders and the landing page, is on the branch
+`sprint-financial-safety`. The default branch, `main`, is older and does not have it.
+
+Open **http://localhost:8000** (landing page: **http://localhost:8000/welcome**). No `.env`, API keys, or extra services are needed.
 The first build takes a few minutes (Node + Python images); later starts are fast.
 To rebuild after code changes: `docker compose up --build` (always use `--build` after pulling new code: plain `up` reuses an older image if one exists).
 
@@ -117,6 +120,12 @@ CORS or proxy configuration to get wrong.
 | POST | `/api/transactions/preview` | Validate an edited draft, show balance change (never writes) |
 | POST | `/api/transactions` | Save a confirmed entry (idempotent on `client_request_id`) |
 | POST | `/api/transactions/{id}/void` | Cancel via audited reversal |
+| PUT / DELETE | `/api/customers/{id}/whatsapp` | Save or change a customer's WhatsApp number with their agreement, or withdraw it |
+| GET | `/api/customers/{id}/reminder` | The reminder card: live balance, number, agreement, exact message (never writes) |
+| GET | `/api/customers/{id}/reminders` · `/api/reminders/{id}` | Past reminders, or one of them |
+| POST | `/api/reminders` | After a yes: prepare the WhatsApp link, or send it if WhatsApp Business is set up |
+| GET | `/api/whatsapp/status` | Whether automatic sending is set up (no values shown) |
+| GET / POST | `/api/whatsapp/webhook` | Meta's delivery updates, signature required |
 | POST | `/api/demo/reset` | `{"mode":"sample"}` reload sample data · `{"mode":"empty"}` clear all (**unauthenticated**) |
 
 Interactive docs: http://localhost:8000/api/docs
