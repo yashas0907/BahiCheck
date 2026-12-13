@@ -9,6 +9,7 @@ from .money import format_inr
 from .conversation import classify_command, is_method_only
 from .parser import looks_like_query, parse_new_customer, parse_transaction
 from .queries import answer_query
+from .settlement import EVERYONE, WHICH_CUSTOMER, did_you_mean, did_you_mean_question, full_balance, settlement_names
 from .dates import label as date_label, occurred_at_for, today_ist
 
 COMMAND_TEXT = {
@@ -116,15 +117,34 @@ def interpret(conn: sqlite3.Connection, text: str) -> dict:
     is_add, names = parse_new_customer(text)
     if is_add:
         return customer_card(conn, names, text)
-    if looks_like_query(text):
+    known = [c["name"] for c in ledger.all_customers(conn)]
+    settled = settlement_names(text, known)
+    if settled is None and looks_like_query(text):
         return answer_query(conn, text)
 
-    known = [c["name"] for c in ledger.all_customers(conn)]
-    d = parse_transaction(text, known)
+    d = parse_transaction(text if settled is None else settled, known)
     notes = list(d.notes)
 
     question = None
     inferred = None
+    if settled is not None:  # "Lakshmi cleared her balance": the amount is what Lakshmi really owes
+        everyone = set(text.casefold().split()) & EVERYONE
+        name = None if everyone else d.customer_name
+        d.type, d.type_reason, d.customer_name, d.missing = "repayment", None, name, []
+        other = did_you_mean(conn, name) if name else None
+        if other:
+            question = did_you_mean_question(conn, name, other)
+            d.customer_name, d.name_candidates = None, [other]
+            d.missing += ["amount", "customer"]
+        elif name:
+            d.amount_paise, question = full_balance(conn, name)
+            if not d.amount_paise:
+                return {"kind": "answer", "intent": "settlement", "transcript": text, "text": question}
+        else:
+            question = WHICH_CUSTOMER
+            d.missing += ["amount", "customer"]
+        if not d.method:
+            d.missing.append("method")
     # "Suresh paid 500 through UPI": repayment if Suresh owes money, else a sale.
     if d.type is None and d.type_reason == "payment":
         customer = ledger.find_customer(conn, d.customer_name) if d.customer_name else None

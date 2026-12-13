@@ -118,7 +118,7 @@ REPAYMENT_WORDS = {
     "ತೀರಿಸಿದ", "वापस",
 }
 REPAYMENT_PHRASES = ("paid back", "pay back", "gave back", "given back", "received from", "got from",
-                     "wapas diya", "wapas diye", "vapas diya", "jama kiya", "jama kar")
+                     "chuka diya", "chuka diye", "chuka di", "wapas diya", "wapas diye", "vapas diya", "jama kiya", "jama kar")
 CREDIT_WORDS = {
     "credit", "udhaar", "udhar", "udhaari", "udhari", "udaar", "udar", "udari", "udri", "udhri",
     "khata", "khaata", "khaate", "baaki", "baki", "bakki", "saala", "loan", "borrowed",
@@ -815,6 +815,8 @@ def looks_like_query(text: str) -> bool:
     if has_amount:
         return False
     words = set(tokens)
+    if words & {"cleared", "settled"} and not _is_negated(tokens) and tokens[0] not in {"has", "have", "is", "was"}:
+        return False  # "cleared half her balance": something was paid, so ask how much
     if words & QUERY_WORDS:
         return True
     actions = TOOK_WORDS | PAID_WORDS | GIVE_VERBS | REPAYMENT_WORDS | {"add", "record", "likh", "likho",

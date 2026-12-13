@@ -35,6 +35,8 @@ interface Props {
   onCancel: () => void;
   /** A save was refused or went unanswered: say it aloud. `ask` = it ends in a question. */
   onProblem?: (text: string, ask: boolean) => void;
+  /** Send an answer to the server, as if typed. */
+  onAnswer?: (text: string) => void;
   handleRef?: Ref<ConfirmHandle>;
 }
 
@@ -76,7 +78,7 @@ function initialFields(r: TransactionResult | null): Fields {
   };
 }
 
-export default function ConfirmCard({ result, source, onSaved, onCancel, onProblem, handleRef }: Props) {
+export default function ConfirmCard({ result, source, onSaved, onCancel, onProblem, onAnswer, handleRef }: Props) {
   const [f, setF] = useState<Fields>(() => initialFields(result));
   const [editing, setEditing] = useState(result === null);
   // The server's check of one exact entry. After any edit it no longer matches, so nothing can be
@@ -371,7 +373,7 @@ export default function ConfirmCard({ result, source, onSaved, onCancel, onProbl
               ))}
             {missing.includes("customer") &&
               result?.name_candidates.map((n) => (
-                <button key={n} className="chip" onClick={() => set({ customer: n })}>
+                <button key={n} className="chip" onClick={() => (onAnswer && f.type === "repayment" && missing.includes("amount") ? onAnswer(n) : set({ customer: n }))}>
                   {n}
                 </button>
               ))}
@@ -408,7 +410,8 @@ export default function ConfirmCard({ result, source, onSaved, onCancel, onProbl
           </div>
         )}
 
-        {result?.notes.map((n) => (
+        {/* After a refused save the notes quote a balance that is out of date */}
+        {!reask && result?.notes.map((n) => (
           <div className="alert alert-muted" key={n}>
             <Info size={17} /> <span>{n}</span>
           </div>

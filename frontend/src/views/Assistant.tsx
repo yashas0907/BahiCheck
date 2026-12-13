@@ -535,7 +535,7 @@ export default function Assistant({ onSaved, notify, startTyping = false }: { on
       )}
 
       {phase.kind === "result" && phase.result.kind === "transaction" && (
-        <ConfirmCard key={turn} handleRef={cardRef} result={phase.result as TransactionResult} source={phase.source} onSaved={handleSaved} onCancel={closeCard} onProblem={handleProblem} />
+        <ConfirmCard key={turn} handleRef={cardRef} result={phase.result as TransactionResult} source={phase.source} onSaved={handleSaved} onCancel={closeCard} onProblem={handleProblem} onAnswer={(t) => void reply(t, "text")} />
       )}
       {phase.kind === "result" && phase.result.kind === "customer" && (
         <CustomerCard key={turn} handleRef={cardRef} result={phase.result} onAdded={handleCustomerAdded} onCancel={closeCard} />

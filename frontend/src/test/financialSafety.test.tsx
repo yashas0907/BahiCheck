@@ -186,3 +186,28 @@ describe("cancelling and lost replies", () => {
     expect(saves()).toHaveLength(0);
   });
 });
+
+describe("full settlement", () => {
+  it("asks about the balance in the khata, and a tapped name goes to the server for its own balance", async () => {
+    const WHICH = {
+      ...READY, status: "needs_clarification", transcript: "She cleared her debt", missing: ["amount", "customer", "method"], name_candidates: ["Suresh"],
+      draft: { ...draft, customer_name: null, amount_paise: null, method: null, current_balance_paise: null, new_balance_paise: null },
+      question: "Which customer cleared the full balance? Please say one name.",
+    };
+    const FOUND = { ...WHICH, missing: ["method"], draft: { ...WHICH.draft, customer_name: "Suresh", amount_paise: 25000 }, question: "Suresh owes ₹250. Did Suresh repay the full ₹250, by cash or UPI?" };
+    const { calls, saves } = mockFetch({
+      "/api/interpret/reply": { kind: "reply", action: "update", understood: "customer Suresh", result: FOUND }, "/api/interpret": WHICH,
+      "/api/transactions/preview": preview(), "/api/transactions": SAVED,
+    });
+    await open("She cleared her debt");
+    await userEvent.click(screen.getByRole("button", { name: "Suresh" }));
+    expect(await screen.findByText(FOUND.question)).toBeInTheDocument();
+    expect(calls.find((c) => c.url === "/api/interpret/reply")!.body.text).toBe("Suresh");
+    expect(saves()).toHaveLength(0);
+    await userEvent.click(screen.getByRole("button", { name: "Cash" }));
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    await userEvent.click(saveButton());
+    await screen.findByText("Saved to khata");
+    expect(saves()[0]).toMatchObject({ type: "repayment", method: "cash", amount_paise: 25000, expected_balance_paise: 25000 });
+  });
+});

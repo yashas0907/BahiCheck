@@ -25,6 +25,7 @@ from .timeutil import IST
 from . import ledger
 from .dates import blank, find_date, label as date_label, occurred_at_for
 from .money import format_inr
+from .settlement import full_balance, is_settlement
 from .parser import (CASH_WORDS, CREDIT_WORDS, CURRENCY, INTERROGATIVES, ITEMS, QUERY_STARTERS, NEGATIVE_WORDS, QUANTITY_UNITS, REPAYMENT_WORDS,
                      SALE_WORDS, UNCERTAIN_AMOUNT_WORDS, UPI_PHRASES, UPI_WORDS, _looks_like_name,
                      _phrase_in, find_numbers, is_keyword, looks_like_query, match_known_customers,
@@ -272,6 +273,12 @@ def interpret_reply(conn: sqlite3.Connection, text: str, pending: dict) -> dict:
         if 1 <= len(words) <= 3:
             patch["customer_name"] = " ".join(words)
 
+    # "Did you mean Lakshmi?" → "yes"
+    offered = list(pending.get("name_candidates") or [])
+    if not patch and "customer" in missing and len(offered) == 1 and classify_command(text) == "confirm" \
+            and is_settlement(pending.get("transcript"), known):
+        patch["customer_name"] = offered[0]
+
     # ---- a whole new entry is not an answer
     changed = [k for k, v in patch.items() if pending.get(k) not in (None, "") and pending.get(k) != v]
     if len(changed) >= 2:
@@ -283,7 +290,18 @@ def interpret_reply(conn: sqlite3.Connection, text: str, pending: dict) -> dict:
                                               "description", "occurred_at")}
         fields.update(patch)
         fields["date_missing"] = "date" in missing and "occurred_at" not in patch
+        settled = None
+        if "customer_name" in patch and "amount_paise" not in patch and pending.get("type") == "repayment" \
+                and is_settlement(pending.get("transcript"), known):
+            # "She cleared her debt" → "Lakshmi", or a corrected name: that customer's own balance
+            old = pending.get("customer_name")
+            if pending.get("amount_paise") in (None, full_balance(conn, old)[0] if old else None):
+                amount, settled = full_balance(conn, patch["customer_name"])
+                if not amount:
+                    return _unclear(settled, pending)
+                fields["amount_paise"] = amount
         question, amounts = _recheck_repayment(conn, fields, patch, pending, notes)
+        question = question or settled
         result = build_result(conn, fields, transcript=pending.get("transcript") or text, notes=notes,
                               name_candidates=list(pending.get("name_candidates") or []),
                               amount_candidates=amounts or list(pending.get("amount_candidates") or []))
