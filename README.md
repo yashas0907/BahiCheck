@@ -177,8 +177,8 @@ Status on branch `sprint-financial-safety`. Tests, type check and build: 13 Dec 
 
 | Check | Result |
 |---|---|
-| Backend `pytest` | **774 passed** on Python 3.14 (WhatsApp is a local stand-in) |
-| Frontend `vitest` | **91 passed** (speech is simulated) |
+| Backend `pytest` | **781 passed** on Python 3.14 (WhatsApp is a local stand-in) |
+| Frontend `vitest` | **97 passed** (speech is simulated) |
 | `tsc -b`, `vite build` | clean |
 | Docker | image built from scratch (`--no-cache --pull`), healthy, Python 3.12.16, non-root; 18/18 API checks; data survived `restart` and `down`/`up` on the named volume |
 | API run against a throwaway database | 18/18 checks (health, customers, cross-script duplicate refused, Kannada number words, unknown/zero/over payments, dates, idempotent save, void); data survived a server restart |

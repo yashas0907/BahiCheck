@@ -156,6 +156,12 @@ export interface Reminder {
   updated_at: string;
 }
 
+/** The registered WhatsApp number, and whether the customer agreed to reminders on it. */
+export interface Contact {
+  phone: string | null;
+  consent: boolean;
+}
+
 /** The card, or an answer when there is nothing to remind about. */
 export type ReminderCardData = ReminderResult | AnswerResult;
 
@@ -273,6 +279,7 @@ export const api = {
   reminderCard: (customerId: number) => request<ReminderCardData>(`/api/customers/${customerId}/reminder`),
   reminders: (customerId: number) => request<{ reminders: Reminder[] }>(`/api/customers/${customerId}/reminders`),
   reminder: (id: number) => request<Reminder>(`/api/reminders/${id}`),
+  contact: (customerId: number) => request<Contact>(`/api/customers/${customerId}/whatsapp`),
   saveContact: (customerId: number, phone: string, consent: boolean) =>
     request<ReminderCardData>(`/api/customers/${customerId}/whatsapp`, { method: "PUT", body: JSON.stringify({ phone, consent }) }),
   removeContact: (customerId: number) => request<null>(`/api/customers/${customerId}/whatsapp`, { method: "DELETE" }),

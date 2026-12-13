@@ -450,3 +450,7 @@ dialog.modal::backdrop { background: rgba(20, 30, 25, 0.45); }
 a.btn { text-decoration: none; }
 .confirm .actions-row:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
 .success .actions-row .btn svg { flex: none; }
+.contact-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; }
+.contact-label { font-size: var(--fs-sm); font-weight: 650; color: var(--ink-2); }
+.contact-phone { font-size: var(--fs-lg); font-weight: 700; }
+.contact-form { padding: 16px; }

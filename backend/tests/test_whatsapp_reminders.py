@@ -515,3 +515,44 @@ def test_the_settings_files_hold_placeholders_only():
     assert used == set(example) == compose
     assert {k: v.strip() for k, v in example.items() if v.strip()} == {
         "WHATSAPP_TEMPLATE_LANGUAGE": "en", "WHATSAPP_GRAPH_VERSION": "v27.0"}
+
+
+# ----------------------------------------------------------- changing a number --
+
+def number(shop, conn, name="Ramesh"):
+    return shop.get(f"/api/customers/{cid(conn, name)}/whatsapp").json()
+
+
+def test_changing_a_number_is_used_next_and_keeps_history_money_and_other_customers(shop, conn, db_file):
+    assert number(shop, conn) == {"phone": None, "consent": False}
+    contact(shop, conn, "Suresh", phone="98861 11111")
+    shop.post("/api/reminders", json=body(contact(shop, conn)))
+    before, history = money(db_file), records(db_file)
+    card = contact(shop, conn, phone="+91 98860 54321")
+    assert card["phone"] == "+91 98860 54321" and records(db_file) == history and money(db_file) == before
+    assert number(shop, conn) == {"phone": "+91 98860 54321", "consent": True}
+    assert number(shop, conn, "Suresh") == {"phone": "+91 98861 11111", "consent": True}
+    r = shop.post("/api/reminders", json=body(card, confirm_repeat=True)).json()
+    assert r["link"].startswith("https://wa.me/919886054321?")
+    assert [x["phone"] for x in records(db_file)] == ["919845012345", "919886054321"]
+    assert money(db_file) == before and ledger.balance_of(conn, cid(conn)) == 55000
+
+
+def test_a_new_number_without_agreement_turns_reminders_off(shop, conn, db_file):
+    contact(shop, conn)
+    card = contact(shop, conn, phone="9886054321", consent=False)
+    assert number(shop, conn) == {"phone": "+91 98860 54321", "consent": False}
+    assert card["status"] == "needs_contact"
+    assert shop.post("/api/reminders", json=body(card)).json()["error"] == "no_consent" and records(db_file) == []
+
+
+@pytest.mark.parametrize("raw", ["12345", "+1 415 555 0100", "5845012345", "+91 98860 5432"])
+def test_an_invalid_change_keeps_the_old_number_and_agreement(shop, conn, raw):
+    contact(shop, conn)
+    assert shop.put(f"/api/customers/{cid(conn)}/whatsapp", json={"phone": raw, "consent": True}).status_code == 422
+    assert number(shop, conn) == {"phone": "+91 98450 12345", "consent": True}
+
+
+def test_an_unknown_customer_has_no_number(shop):
+    assert shop.get("/api/customers/999/whatsapp").status_code == 404
+    assert shop.put("/api/customers/999/whatsapp", json={"phone": PHONE, "consent": True}).status_code == 404

@@ -262,6 +262,11 @@ def customer_reminders(customer_id: int, conn: sqlite3.Connection = Depends(get_
     return {"reminders": reminders.list_reminders(conn, customer_id)}
 
 
+@app.get("/api/customers/{customer_id}/whatsapp")
+def customer_contact(customer_id: int, conn: sqlite3.Connection = Depends(get_conn)):
+    return reminders.show_contact(conn, customer_id)
+
+
 @app.put("/api/customers/{customer_id}/whatsapp")
 def set_contact(customer_id: int, body: ContactIn, conn: sqlite3.Connection = Depends(get_conn)):
     reminders.save_contact(conn, customer_id, body.phone, body.consent)

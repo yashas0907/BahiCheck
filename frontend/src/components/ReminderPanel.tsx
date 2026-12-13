@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Info, MessageCircle, Trash2 } from "lucide-react";
-import { api, ApiError, type CustomerSummary, type Reminder, type ReminderCardData } from "../lib/api";
+import { api, ApiError, type Contact, type CustomerSummary, type Reminder, type ReminderCardData } from "../lib/api";
 import { formatINR, formatWhen } from "../lib/format";
+import ContactNumber from "./ContactNumber";
 import ReminderCard, { REMINDER_STATE, ReminderOutcome } from "./ReminderCard";
 
 /** Reminders for one customer, on their khata page. Separate from the ledger entries above it. */
@@ -10,6 +11,7 @@ export default function ReminderPanel({ customer }: { customer: CustomerSummary 
   const [turn, setTurn] = useState(0);
   const [done, setDone] = useState<{ reminder: Reminder; link: string | null } | null>(null);
   const [rows, setRows] = useState<Reminder[]>([]);
+  const [contact, setContact] = useState<Contact | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -17,6 +19,7 @@ export default function ReminderPanel({ customer }: { customer: CustomerSummary 
       (r) => setRows(r.reminders),
       (e: ApiError) => setError(e.message),
     );
+    api.contact(customer.id).then(setContact, (e: ApiError) => setError(e.message));
   }, [customer.id]);
   useEffect(load, [load]);
 
@@ -36,6 +39,7 @@ export default function ReminderPanel({ customer }: { customer: CustomerSummary 
     setError(null);
     try {
       await api.removeContact(customer.id);
+      load();
       await open();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Could not remove the number.");
@@ -49,11 +53,12 @@ export default function ReminderPanel({ customer }: { customer: CustomerSummary 
           <AlertTriangle size={18} /> <span>{error}</span>
         </div>
       )}
+      {contact && <ContactNumber customer={customer} contact={contact} onSaved={setContact} onEdit={() => (setCard(null), setDone(null))} />}
       {done ? (
         <ReminderOutcome reminder={done.reminder} link={done.link} onDone={() => (setDone(null), load())} onRetry={open} />
       ) : card?.kind === "reminder" ? (
         <>
-          <ReminderCard key={turn} result={card} onUpdate={show} onCancel={() => setCard(null)} onSent={(reminder, link) => (setCard(null), setDone({ reminder, link }), load())} />
+          <ReminderCard key={turn} result={card} onUpdate={(c) => (show(c), load())} onCancel={() => setCard(null)} onSent={(reminder, link) => (setCard(null), setDone({ reminder, link }), load())} />
           {card.phone && (
             <button className="btn btn-quiet btn-sm" onClick={forget}>
               <Trash2 size={15} /> Remove this number and {customer.name}'s agreement

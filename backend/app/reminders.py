@@ -45,6 +45,13 @@ def get_contact(conn: sqlite3.Connection, customer_id: int) -> dict | None:
     return dict(row) if row else None
 
 
+def show_contact(conn: sqlite3.Connection, customer_id: int) -> dict:
+    get_customer(conn, customer_id)
+    contact = get_contact(conn, customer_id)
+    return {"phone": show_phone(contact["phone"]) if contact else None,
+            "consent": bool(contact and contact["consent_at"])}
+
+
 def get_customer(conn: sqlite3.Connection, customer_id: int) -> dict:
     customer = ledger.get_customer(conn, customer_id)
     if customer is None:
