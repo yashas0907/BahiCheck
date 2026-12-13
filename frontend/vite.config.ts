@@ -8,7 +8,12 @@ export default defineConfig({
     // In development the FastAPI backend runs separately on :8000.
     proxy: { "/api": "http://127.0.0.1:8000" },
   },
-  build: { outDir: "dist", sourcemap: false },
+  build: {
+    outDir: "dist",
+    sourcemap: false,
+    // The app, and a separate landing page that the server shows at /welcome.
+    rollupOptions: { input: ["index.html", "landing.html"] },
+  },
   test: {
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],

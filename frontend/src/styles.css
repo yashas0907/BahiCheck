@@ -448,3 +448,5 @@ dialog.modal::backdrop { background: rgba(20, 30, 25, 0.45); }
 .reminder-consent input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--green-900); }
 .reminder-panel { display: grid; gap: 12px; margin-top: 14px; }
 a.btn { text-decoration: none; }
+.confirm .actions-row:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
+.success .actions-row .btn svg { flex: none; }

@@ -500,3 +500,18 @@ def test_resetting_the_sample_data_still_works_and_forgets_numbers(shop, conn, d
     shop.post("/api/reminders", json=body(card))
     assert shop.post("/api/demo/reset", json={"mode": "sample"}).status_code == 200
     assert records(db_file) == [] and conn.execute("SELECT COUNT(*) FROM customer_contacts").fetchone()[0] == 0
+
+
+def test_the_settings_files_hold_placeholders_only():
+    """Every setting the code reads is documented, passed to Docker, and left empty."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).parents[2]
+    if not (root / ".env.example").exists():
+        pytest.skip("project files are not in this image")
+    used = set(re.findall(r'"(WHATSAPP_[A-Z_]+)"', (root / "backend/app/whatsapp.py").read_text("utf-8")))
+    example = dict(re.findall(r"^(WHATSAPP_[A-Z_]+)=(.*)$", (root / ".env.example").read_text("utf-8"), re.M))
+    compose = set(re.findall(r"^\s+(WHATSAPP_[A-Z_]+):", (root / "docker-compose.yml").read_text("utf-8"), re.M))
+    assert used == set(example) == compose
+    assert {k: v.strip() for k, v in example.items() if v.strip()} == {
+        "WHATSAPP_TEMPLATE_LANGUAGE": "en", "WHATSAPP_GRAPH_VERSION": "v27.0"}

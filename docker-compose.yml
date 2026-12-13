@@ -11,6 +11,15 @@ services:
     environment:
       # Load clearly-labelled sample data the very first time the database is created.
       SEED_DEMO_DATA: "${SEED_DEMO_DATA:-true}"
+      # Optional, from your own .env: send reminders through WhatsApp Business (docs/WHATSAPP_SETUP.md).
+      WHATSAPP_ACCESS_TOKEN: "${WHATSAPP_ACCESS_TOKEN:-}"
+      WHATSAPP_PHONE_NUMBER_ID: "${WHATSAPP_PHONE_NUMBER_ID:-}"
+      WHATSAPP_TEMPLATE_NAME: "${WHATSAPP_TEMPLATE_NAME:-}"
+      WHATSAPP_TEMPLATE_LANGUAGE: "${WHATSAPP_TEMPLATE_LANGUAGE:-}"
+      WHATSAPP_TEMPLATE_TEXT: "${WHATSAPP_TEMPLATE_TEXT:-}"
+      WHATSAPP_APP_SECRET: "${WHATSAPP_APP_SECRET:-}"
+      WHATSAPP_WEBHOOK_VERIFY_TOKEN: "${WHATSAPP_WEBHOOK_VERIFY_TOKEN:-}"
+      WHATSAPP_GRAPH_VERSION: "${WHATSAPP_GRAPH_VERSION:-}"
     volumes:
       - bahicheck-data:/data   # SQLite database survives container restarts / rebuilds
     restart: unless-stopped

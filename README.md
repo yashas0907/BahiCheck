@@ -58,6 +58,8 @@ record your own. Your own entries are never marked as sample.
 | Add a customer with no money ("Add a new customer named Ravi", "ಹೊಸ ಗ್ರಾಹಕ ರವಿ ಸೇರಿಸಿ") after a yes; never duplicated | Implemented + tested |
 | Payments checked against the real balance: unknown payer, customer who owes nothing, or more than owed → asked, never saved as said | Implemented + tested |
 | Clarification when amount / name / type / method is unclear (never guesses) | Implemented + tested |
+| WhatsApp balance reminder by voice, typing or from a khata: real balance, exact message shown, customer's agreement recorded, nothing without a yes, never changes the ledger | Implemented + tested. **By hand** (BahiCheck opens WhatsApp, the shopkeeper presses Send) without setup. **Automatic** sending needs a WhatsApp Business account and an approved template, and has been tested only against a local stand-in ([setup](docs/WHATSAPP_SETUP.md)) |
+| Landing page at `/welcome` | Implemented |
 | Confirmation card with Confirm & save / Edit / Cancel, live balance preview | Implemented |
 | Nothing is saved before Confirm; double-tap protection (idempotent request id) | Implemented + tested |
 | Undo / cancel an entry via an audited reversal (history is never rewritten) | Implemented + tested |
@@ -175,8 +177,8 @@ Status on branch `sprint-financial-safety`. Tests, type check and build: 13 Dec 
 
 | Check | Result |
 |---|---|
-| Backend `pytest` | **671 passed** on Python 3.14 |
-| Frontend `vitest` | **72 passed** (speech is simulated) |
+| Backend `pytest` | **774 passed** on Python 3.14 (WhatsApp is a local stand-in) |
+| Frontend `vitest` | **91 passed** (speech is simulated) |
 | `tsc -b`, `vite build` | clean |
 | Docker | image built from scratch (`--no-cache --pull`), healthy, Python 3.12.16, non-root; 18/18 API checks; data survived `restart` and `down`/`up` on the named volume |
 | API run against a throwaway database | 18/18 checks (health, customers, cross-script duplicate refused, Kannada number words, unknown/zero/over payments, dates, idempotent save, void); data survived a server restart |
@@ -192,6 +194,7 @@ Nothing is required. Optional variables (see `.env.example`):
 | `BAHICHECK_PORT` | `8000` | Host port in docker compose |
 | `SEED_DEMO_DATA` | `true` | Load labelled sample data the first time the database is created |
 | `BAHICHECK_DB_PATH` | `/data/bahicheck.db` (Docker) / `backend/data/bahicheck.db` (local) | SQLite file |
+| `WHATSAPP_…` | empty | Automatic WhatsApp reminders, see [docs/WHATSAPP_SETUP.md](docs/WHATSAPP_SETUP.md) |
 
 Data lives in the `bahicheck-data` Docker volume and survives `docker compose down` / `up`.
 `docker compose down -v` deletes it.
@@ -204,13 +207,14 @@ Data lives in the `bahicheck-data` Docker volume and survives `docker compose do
 - A name said in Kannada script is saved in Kannada script (ರವಿ). If "Ravi" already exists, BahiCheck matches an entry to Ravi (with a note) and refuses to add ರವಿ as a new customer unless the shopkeeper confirms a different person; it cannot tell two real people with the same name apart.
 - Voice "undo" only cancels the last entry saved on the Speak screen since it was opened (leaving the screen resets it), and says so. Older entries are cancelled from History. This is deliberate: "undo" never reaches an older entry by mistake.
 - One entry per sentence; "Ramesh and Suresh each took 100" is not split.
-- No OCR/handwritten ledger reconciliation, SMS reminders, or multi-device sync.
+- No OCR/handwritten ledger reconciliation, SMS, scheduled or bulk reminders, or multi-device sync.
+- **WhatsApp reminders:** no real message has been sent through the API yet. Meta must approve the template, and its policy restricts debt collection, so approval is not certain. Customer phone numbers are stored unencrypted in the SQLite file.
 
 ## Safe to demo / do not claim
 
 **Safe to demo** (covered by automated tests and the browser pass above): voice or typed entry → card → confirm; clarifying questions answered by voice or typing; cancel, undo, repeated "yes" saving once; adding a customer with no money; unknown payer / owes-nothing / overpayment questions; dates with the weekday; balance questions; Kannada keywords typed or (beta) spoken; `docker compose up` with a persistent volume.
 
-**Do not claim:** production readiness; security, multi-user or multi-shop support; data persistence on the hosted Render demo; measured speech accuracy (accents, noise, Kannada speech); browsers other than Chrome; that BahiCheck itself does speech recognition (the browser does; in Chrome audio goes to Google).
+**Do not claim:** that BahiCheck has delivered a WhatsApp message through the API, or knows that a hand-sent one was sent; production readiness; security, multi-user or multi-shop support; data persistence on the hosted Render demo; measured speech accuracy (accents, noise, Kannada speech); browsers other than Chrome; that BahiCheck itself does speech recognition (the browser does; in Chrome audio goes to Google).
 
 ## Project layout
 

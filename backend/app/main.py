@@ -331,6 +331,11 @@ def api_not_found(rest: str):
 if (STATIC_DIR / "index.html").exists():
     app.mount("/assets", StaticFiles(directory=STATIC_DIR / "assets"), name="assets")
 
+    @app.get("/welcome", include_in_schema=False)
+    def landing_page():
+        page = STATIC_DIR / "landing.html"
+        return FileResponse(page if page.is_file() else STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str):
         candidate = (STATIC_DIR / path).resolve()
