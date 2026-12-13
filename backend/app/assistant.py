@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from . import ledger
+from . import ledger, reminders
 from .money import format_inr
 from .conversation import classify_command, is_method_only
 from .parser import looks_like_query, parse_new_customer, parse_transaction
@@ -117,6 +117,9 @@ def interpret(conn: sqlite3.Connection, text: str) -> dict:
     is_add, names = parse_new_customer(text)
     if is_add:
         return customer_card(conn, names, text)
+    reminder = reminders.interpret(conn, text)
+    if reminder:
+        return reminder
     known = [c["name"] for c in ledger.all_customers(conn)]
     settled = settlement_names(text, known)
     if settled is None and looks_like_query(text):

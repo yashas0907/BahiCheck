@@ -22,7 +22,7 @@ from types import SimpleNamespace
 
 from .timeutil import IST
 
-from . import ledger
+from . import ledger, reminders
 from .dates import blank, find_date, label as date_label, occurred_at_for
 from .money import format_inr
 from .settlement import full_balance, is_settlement
@@ -191,6 +191,10 @@ def interpret_reply(conn: sqlite3.Connection, text: str, pending: dict) -> dict:
             return {"kind": "reply", "action": command}
         name = pending.get("customer_name") or "this customer"
         return _unclear(f"Say “yes” to add {name}, or “cancel”.", pending)
+    if pending.get("kind") == "reminder":
+        return reminders.interpret_reply(conn, text, pending, classify_command(text))
+    if reminders.is_reminder(text):  # "Remind Ramesh" must not put Ramesh's name on the open entry
+        return _unclear("Let's finish this entry first. Say “yes” to save it or “cancel”.", pending)
 
     # A date ("yesterday", "3 December") is read first so its numbers are never an amount.
     when = find_date(norm)

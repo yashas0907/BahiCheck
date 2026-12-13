@@ -53,6 +53,38 @@ CREATE VIEW IF NOT EXISTS active_transactions AS
 SELECT t.* FROM transactions t
 WHERE t.reverses_id IS NULL
   AND NOT EXISTS (SELECT 1 FROM transactions r WHERE r.reverses_id = t.id);
+
+-- WhatsApp reminders (reminders.py), kept apart from the ledger: no balance or total reads these.
+-- Both tables are new, so an existing khata gains them on start-up and nothing in it changes. To remove
+-- the feature, drop them. CASCADE keeps "reset sample data" working in older versions too.
+CREATE TABLE IF NOT EXISTS customer_contacts (
+    customer_id  INTEGER PRIMARY KEY REFERENCES customers(id) ON DELETE CASCADE,
+    phone        TEXT    NOT NULL CHECK (phone GLOB '91[6-9]*' AND length(phone) = 12),
+    consent_at   INTEGER,           -- NULL: the customer has not agreed to reminders on this number
+    updated_at   INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS whatsapp_reminders (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_id        INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+    customer_name      TEXT    NOT NULL,
+    phone              TEXT    NOT NULL,
+    balance_paise      INTEGER NOT NULL CHECK (balance_paise > 0),
+    message            TEXT    NOT NULL,
+    channel            TEXT    NOT NULL,
+    state              TEXT    NOT NULL,
+    client_request_id  TEXT    NOT NULL UNIQUE,
+    wa_message_id      TEXT    UNIQUE,
+    error_code         TEXT,
+    error              TEXT,
+    created_at         INTEGER NOT NULL,
+    updated_at         INTEGER NOT NULL,
+    -- 'manual': WhatsApp was opened for the shopkeeper. It can never become sent or delivered.
+    CHECK ((channel = 'manual' AND state = 'manual') OR (channel = 'api'
+           AND state IN ('pending', 'submitted', 'sent', 'delivered', 'read', 'failed')))
+);
+
+CREATE INDEX IF NOT EXISTS ix_reminder_customer ON whatsapp_reminders (customer_id);
 """
 
 

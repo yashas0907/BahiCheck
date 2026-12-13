@@ -1,6 +1,8 @@
 """BahiCheck HTTP API + static frontend host (single port)."""
 from __future__ import annotations
 
+import hmac
+import json
 import logging
 import os
 import sqlite3
@@ -10,11 +12,12 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from . import assistant, conversation, ledger, seed
+from . import assistant, conversation, ledger, reminders, seed, whatsapp
 from .db import connect, init_db
 from .timeutil import iso_ist, now_utc, period_range, to_ts
 
@@ -118,7 +121,7 @@ class TextIn(BaseModel):
 
 class PendingIn(BaseModel):
     """The confirmation card that is waiting for an answer."""
-    kind: Literal["transaction", "customer"] = "transaction"
+    kind: Literal["transaction", "customer", "reminder"] = "transaction"
     type: Literal["credit", "repayment", "sale"] | None = None
     method: Literal["credit", "cash", "upi"] | None = None
     amount_paise: int | None = Field(default=None, gt=0)
@@ -143,6 +146,22 @@ class CustomerIn(BaseModel):
 
 class VoidIn(BaseModel):
     reason: str | None = Field(default=None, max_length=200)
+
+
+class ContactIn(BaseModel):
+    phone: str = Field(min_length=1, max_length=30)
+    consent: bool   # the customer agreed to reminders on this number
+
+
+class ReminderIn(BaseModel):
+    """The shopkeeper's yes to one reminder, exactly as the card showed it."""
+    customer_id: int
+    channel: Literal["api", "manual"]
+    phone: str = Field(min_length=1, max_length=30)
+    message: str = Field(min_length=1, max_length=1000)
+    expected_balance_paise: int = Field(gt=0)
+    client_request_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    confirm_repeat: bool = False   # the card said this customer was reminded in the last day
 
 
 class ResetIn(BaseModel):
@@ -222,6 +241,77 @@ def interpret(body: TextIn, conn: sqlite3.Connection = Depends(get_conn)):
 def interpret_reply(body: ReplyIn, conn: sqlite3.Connection = Depends(get_conn)):
     """An answer to the card that is waiting. Never writes and never starts a new entry."""
     return conversation.interpret_reply(conn, body.text, body.pending.model_dump())
+
+
+# ------------------------------------------------------ WhatsApp reminders --
+
+@app.get("/api/whatsapp/status")
+def whatsapp_status():
+    s = whatsapp.settings()
+    return {"configured": s.configured, "delivery_updates": s.configured and s.delivery_updates}
+
+
+@app.get("/api/customers/{customer_id}/reminder")
+def reminder_card(customer_id: int, conn: sqlite3.Connection = Depends(get_conn)):
+    """The reminder as it would be sent now. Writes nothing."""
+    return reminders.prepare(conn, reminders.get_customer(conn, customer_id))
+
+
+@app.get("/api/customers/{customer_id}/reminders")
+def customer_reminders(customer_id: int, conn: sqlite3.Connection = Depends(get_conn)):
+    return {"reminders": reminders.list_reminders(conn, customer_id)}
+
+
+@app.put("/api/customers/{customer_id}/whatsapp")
+def set_contact(customer_id: int, body: ContactIn, conn: sqlite3.Connection = Depends(get_conn)):
+    reminders.save_contact(conn, customer_id, body.phone, body.consent)
+    return reminders.prepare(conn, reminders.get_customer(conn, customer_id))
+
+
+@app.delete("/api/customers/{customer_id}/whatsapp", status_code=204)
+def remove_contact(customer_id: int, conn: sqlite3.Connection = Depends(get_conn)):
+    reminders.delete_contact(conn, customer_id)
+
+
+@app.post("/api/reminders", status_code=201)
+def send_reminder(body: ReminderIn, conn: sqlite3.Connection = Depends(get_conn)):
+    reminder, duplicate = reminders.send(conn, **body.model_dump())
+    return JSONResponse(status_code=200 if duplicate else 201, content={
+        "reminder": reminder, "duplicate": duplicate, "link": reminders.manual_link(reminder)})
+
+
+@app.get("/api/reminders/{reminder_id}")
+def reminder_detail(reminder_id: int, conn: sqlite3.Connection = Depends(get_conn)):
+    return reminders.get_reminder(conn, reminder_id)
+
+
+@app.get("/api/whatsapp/webhook", include_in_schema=False)
+def whatsapp_verify(request: Request):
+    """Meta's one-time check that this address is ours."""
+    q, token = request.query_params, whatsapp.settings().verify_token
+    if not token or q.get("hub.mode") != "subscribe" \
+            or not hmac.compare_digest(q.get("hub.verify_token", "").encode(), token.encode()):
+        raise HTTPException(status_code=403, detail="Not verified")
+    return PlainTextResponse(q.get("hub.challenge", "")[:200])
+
+
+@app.post("/api/whatsapp/webhook", include_in_schema=False)
+async def whatsapp_webhook(request: Request, conn: sqlite3.Connection = Depends(get_conn)):
+    """Delivery updates. Only a body signed with the app secret is read."""
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > 1_000_000:
+            raise HTTPException(status_code=413, detail="Too large")
+    s = whatsapp.settings()
+    if not whatsapp.valid_signature(s, body, request.headers.get("x-hub-signature-256")):
+        raise HTTPException(status_code=403, detail="Bad signature")
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Not JSON") from None
+    await run_in_threadpool(reminders.apply_statuses, conn, whatsapp.parse_statuses(s, payload))
+    return {"status": "ok"}
 
 
 @app.post("/api/demo/reset")
